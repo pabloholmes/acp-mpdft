@@ -110,6 +110,15 @@ jobs:
           if [ "${{ inputs.teste }}" = "true" ]; then EXTRA="--maximo 2000"; fi
           python -m acp_mpdft datajud --classes 65 64 --desde "${{ inputs.desde }}" --ate "${{ inputs.ate }}" $EXTRA
 
+      # Lista provisória de números: DataJud (incompleto) + PJe ativos + JurisDF + notícias.
+      # Substituir pela lista oficial do TJDFT (LAI) quando chegar.
+      - name: Universo provisório de ACPs
+        continue-on-error: true
+        run: |
+          EXTRA=""
+          if [ "${{ inputs.teste }}" = "true" ]; then EXTRA="--maximo-jurisdf 200"; fi
+          python -m acp_mpdft universo --desde "${{ inputs.desde }}" --ate "${{ inputs.ate }}" $EXTRA
+
       - name: PJe (partes, decisões e sentenças das ACPs)
         continue-on-error: true
         run: |
@@ -171,6 +180,7 @@ jobs:
           path: |
             dados/*.csv
             dados/conferencia_*.json
+            dados/universo_numeros.csv
             dados/dados_diagnostico.txt
             dados/pdfs/
           retention-days: 14

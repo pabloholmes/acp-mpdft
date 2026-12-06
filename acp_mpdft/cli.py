@@ -151,6 +151,29 @@ def cmd_diagnostico(args, cli: Cliente) -> None:
         print("HTML gravado em diagnostico_arquivo.html")
 
 
+def cmd_universo(args, cli: Cliente) -> None:
+    from . import universo
+    a0, a1 = int(args.desde[:4]), int(args.ate[:4])
+    fontes, falhas = {}, []
+    fontes["datajud"] = universo.de_datajud(args.saida / "datajud_acps_tjdft.csv")
+    fontes["noticias"] = universo.de_noticias(args.saida / "noticias_artigos.csv")
+    if not args.sem_pje_ativos:
+        fontes["pje_ativos"], f = universo.de_pje_ativos(cli, a0, a1)
+        falhas += f
+    if not args.sem_jurisdf:
+        fontes["jurisdf"], f = universo.de_jurisdf(cli, args.consulta_jurisdf, args.maximo_jurisdf)
+        falhas += f
+    linhas = universo.montar(fontes, a0, a1)
+    _salvar(linhas, args.saida / "universo_numeros.csv")
+    _salvar(falhas, args.saida / "universo_falhas.csv")
+    por_fonte = {f: sum(1 for r in linhas if r[f"fonte_{f}"]) for f in universo.FONTES}
+    conf = {"numeros_unicos": len(linhas), "por_fonte": por_fonte, "falhas": len(falhas),
+            "completo": not falhas,
+            "aviso": "universo provisório: viés para ativos, recorridos e noticiados"}
+    _conferencia(args.saida, "universo", conf)
+    print(f"Universo provisório: {conf}")
+
+
 def cmd_pje(args, cli: Cliente) -> None:
     from . import pje
     numeros: list[str] = []
@@ -166,6 +189,16 @@ def cmd_pje(args, cli: Cliente) -> None:
             dj = dj[ano <= args.ate[:4]]
         numeros += dj["numero_processo"].tolist()
         log.info("%d números do DataJud no período", len(numeros))
+    arq_un = args.saida / "universo_numeros.csv"
+    if arq_un.exists():
+        un = pd.read_csv(arq_un, dtype=str).fillna("")
+        ano = un["numero_processo"].str[11:15]
+        if args.desde:
+            un = un[ano >= args.desde[:4]]
+        if args.ate:
+            un = un[ano <= args.ate[:4]]
+        numeros += un["numero_processo"].tolist()
+        log.info("%d números no universo provisório", len(un))
     arq_not = args.saida / "noticias_artigos.csv"
     if arq_not.exists():
         nt = pd.read_csv(arq_not, dtype=str).fillna("")
@@ -250,6 +283,15 @@ def montar_parser() -> argparse.ArgumentParser:
     s.add_argument("--todas-noticias", action="store_true",
                    help="usa números de todas as notícias, não só das que mencionam ACP")
     s.set_defaults(func=cmd_cruzar)
+
+    s = sub.add_parser("universo", help="lista provisória de números (DataJud + PJe ativos + JurisDF + notícias)")
+    s.add_argument("--desde", default="2017-01-01")
+    s.add_argument("--ate", default="2024-12-31")
+    s.add_argument("--sem-pje-ativos", action="store_true")
+    s.add_argument("--sem-jurisdf", action="store_true")
+    s.add_argument("--consulta-jurisdf", default='"ação civil pública" "ministério público do distrito federal"')
+    s.add_argument("--maximo-jurisdf", type=int, help="limite de acórdãos lidos")
+    s.set_defaults(func=cmd_universo)
 
     s = sub.add_parser("pje", help="partes, decisões e sentenças das ACPs na consulta pública do PJe")
     s.add_argument("--desde", help="filtra os números do DataJud por ajuizamento (AAAA-MM-DD)")

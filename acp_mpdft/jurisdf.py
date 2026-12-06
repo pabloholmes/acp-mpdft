@@ -61,6 +61,7 @@ def achatar(reg: dict) -> dict:
 
 def pesquisar(cliente, consulta: str, filtros: list[tuple[str, str]] | None = None,
               tamanho: int = 40, maximo: int | None = None) -> tuple[list[dict], int]:
+    # tamanho: 40 é o máximo aceito pela API (50 ou mais devolve página vazia)
     """Percorre todas as páginas de uma consulta. Devolve (registros, total informado)."""
     termos = [{"campo": c, "valor": v} for c, v in (filtros or [])]
     regs: list[dict] = []
@@ -71,7 +72,8 @@ def pesquisar(cliente, consulta: str, filtros: list[tuple[str, str]] | None = No
         if status != 200 or js is None:
             raise RuntimeError(f"JurisDF respondeu HTTP {status}: {texto[:300]}")
         if total is None:
-            total = js.get("hits") if isinstance(js.get("hits"), int) else None
+            h = js.get("hits")
+            total = h.get("value") if isinstance(h, dict) else (h if isinstance(h, int) else None)
             log.info("JurisDF: %s resultados para %r", total, consulta)
         lote = js.get("registros") or []
         if not lote:

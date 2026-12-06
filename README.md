@@ -3,6 +3,15 @@
 Coleta de dados sobre ações civis públicas (ACPs) do Ministério Público do Distrito Federal e
 Territórios, para pesquisa sobre a atuação do MP no DF.
 
+## Aviso sobre o universo de processos (dez/2026)
+
+O índice público do TJDFT no DataJud está **incompleto** (254 ACPs/improbidade em todos os anos)
+e a consulta pública do PJe **não lista processos arquivados** na busca por nome ou CNPJ. Por isso
+o comando `universo` monta uma lista **provisória**, juntando DataJud + PJe (ativos) + acórdãos do
+JurisDF + números citados nas notícias, e marca a fonte de cada número (colunas `fonte_*`). Essa lista
+tem viés para processos ativos, recorridos e noticiados. A lista completa deve ser pedida ao TJDFT
+via LAI; quando chegar, basta salvá-la em `dados/universo_numeros.csv` (coluna `numero_processo`).
+
 ## Por que três fontes
 
 Nenhuma fonte pública dá, sozinha, "todas as ACPs ajuizadas pelo MPDFT". Por isso o scraper combina três fontes:

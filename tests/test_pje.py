@@ -117,3 +117,13 @@ def test_marcadores_de_autoria_e_origem():
     p = procs[0]
     assert p["mpdft_autor_principal"] and not p["mpdft_com_outros_autores"]
     assert p["ano_numero"] == "2020" and p["nativo_pje"] is True
+
+
+def test_nao_detalha_classe_fora_do_alvo():
+    extra = {"processos?page=0&numeroProcesso=0000002-00.2021.8.07.0001": {
+        "result": [{"idProcesso": PID, "numeroProcesso": "0000002-00.2021.8.07.0001",
+                    "classe": "PROCEDIMENTO COMUM CÍVEL",
+                    "partes": {"poloAtivo": {"nomeParte": "MINISTERIO PUBLICO DO DF E DOS TERRITORIOS"}}}],
+        "pageInfo": {"last": 1}}}
+    procs, docs, textos, falhas, _ = pje.coletar(FakeCliente(extra=extra), ["0000002-00.2021.8.07.0001"])
+    assert procs[0]["autor_mpdft"] and not procs[0]["classe_alvo"] and not docs and not textos
