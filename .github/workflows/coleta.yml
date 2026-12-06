@@ -34,12 +34,24 @@ on:
         description: "Execução de teste: só 2 páginas por ano e 20 notícias"
         type: boolean
         default: false
+      automatico:
+        description: "Rodar de novo sozinho até completar (máx. 8 rodadas)"
+        type: boolean
+        default: true
+      rodada:
+        description: "Nº da rodada (preenchido automaticamente; deixe 1)"
+        default: "1"
+        required: false
 
 # Nunca duas coletas ao mesmo tempo: a segunda espera a primeira terminar
 # (assim o cache de uma não sobrescreve o da outra).
 concurrency:
   group: coleta-acp
   cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write   # para a rodada seguinte poder ser disparada pelo próprio workflow
 
 jobs:
   coleta:
@@ -162,3 +174,28 @@ jobs:
             dados/dados_diagnostico.txt
             dados/pdfs/
           retention-days: 14
+
+      # Se ficou incompleto, dispara a próxima rodada (ela espera esta terminar e retoma do cache).
+      # Não repete se for teste, se passou de 8 rodadas ou se a fonte estiver recusando (bloqueio).
+      - name: Disparar próxima rodada
+        if: ${{ always() && inputs.automatico && !inputs.teste }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RODADA=${{ inputs.rodada || '1' }}
+          if ! grep -l '"completo": false' dados/conferencia_*.json >/dev/null 2>&1 && ls dados/conferencia_*.json >/dev/null 2>&1; then
+            echo "Coleta completa na rodada $RODADA." >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          if grep -q '"situacao": "fonte recusando"' dados/conferencia_pje.json 2>/dev/null; then
+            echo "### ⛔ O PJe está recusando as consultas. Não vou repetir agora; tente mais tarde." >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          if [ "$RODADA" -ge 8 ]; then
+            echo "### ⚠️ Chegou a 8 rodadas sem completar. Confira o resumo antes de rodar de novo." >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          PROX=$((RODADA + 1))
+          gh workflow run coleta.yml --ref "${{ github.ref_name }}" \
+            -f anos="${{ inputs.anos }}" -f desde="${{ inputs.desde }}" -f ate="${{ inputs.ate }}" \
+            -f noticias="${{ inputs.noticias }}" -f volumes="${{ inputs.volumes }}" \
+            -f jurisprudencia="${{ inputs.jurisprudencia }}" -f teste=false \
+            -f automatico=true -f rodada="$PROX"
+          echo "### 🔁 Incompleta: disparei a rodada $PROX, que começa quando esta terminar." >> "$GITHUB_STEP_SUMMARY"
