@@ -127,3 +127,13 @@ def test_nao_detalha_classe_fora_do_alvo():
         "pageInfo": {"last": 1}}}
     procs, docs, textos, falhas, _ = pje.coletar(FakeCliente(extra=extra), ["0000002-00.2021.8.07.0001"])
     assert procs[0]["autor_mpdft"] and not procs[0]["classe_alvo"] and not docs and not textos
+
+
+def test_cumprimento_de_sentenca_do_mp_entra():
+    extra = {"processos?page=0&numeroProcesso=0000003-00.2018.8.07.0018": {
+        "result": [{"idProcesso": PID, "numeroProcesso": "0000003-00.2018.8.07.0018",
+                    "classe": "CUMPRIMENTO DE SENTENÇA",
+                    "partes": {"poloAtivo": {"nomeParte": "MINISTERIO PUBLICO DO DF E DOS TERRITORIOS"}}}],
+        "pageInfo": {"last": 1}}}
+    procs, docs, *_ = pje.coletar(FakeCliente(extra=extra), ["0000003-00.2018.8.07.0018"])
+    assert procs[0]["classe_alvo"] and procs[0]["fase_cumprimento"] and docs

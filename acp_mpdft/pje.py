@@ -51,7 +51,10 @@ NOMES_MPDFT = ["MINISTERIO PUBLICO DO DF E DOS TERRITORIOS",
 TIPO_DOC_RE = re.compile(r"\(([^()]+)\)\s*$")
 DATA_DOC_RE = re.compile(r"^(\d{2})/(\d{2})/(\d{4})")
 MAX_FALHAS_SEGUIDAS = 15
-CLASSE_ALVO_RE = re.compile(r"CIVIL\s+P[UÚ]BLICA|IMPROBIDADE", re.I)
+# ACP, improbidade, ação civil coletiva e CUMPRIMENTO DE SENTENÇA: no PJe a ACP que vai à execução
+# mantém o número e troca a classe; descartá-la tiraria justamente as ações em que o MP venceu.
+CLASSE_ALVO_RE = re.compile(r"CIVIL\s+P[UÚ]BLICA|IMPROBIDADE|CIVIL\s+COLETIVA|CUMPRIMENTO\s+DE\s+SENTEN", re.I)
+CUMPRIMENTO_RE = re.compile(r"CUMPRIMENTO\s+DE\s+SENTEN", re.I)
 
 
 class ErroFonte(Exception):
@@ -174,6 +177,7 @@ def _um_processo(pje: PJe, numero: str, pasta_pdf: Path | None, so_mpdft: bool, 
         "arquivado": "Arquivado" in (item.get("ultimaMovimentacao") or ""),
     }
     linha["classe_alvo"] = bool(CLASSE_ALVO_RE.search(item.get("classe") or ""))
+    linha["fase_cumprimento"] = bool(CUMPRIMENTO_RE.search(item.get("classe") or ""))
     # só detalha ACP/improbidade do MPDFT (as outras fontes trazem algum ruído)
     if so_mpdft and not (autor_mpdft and linha["classe_alvo"]):
         return linha, [], []
