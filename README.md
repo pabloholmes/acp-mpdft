@@ -17,7 +17,19 @@ O comando `cruzar` liga as duas primeiras: pega os números CNJ citados nas not�
 metadados judiciais no DataJud. O resultado é um conjunto de ACPs **confirmadamente do MPDFT**,
 enriquecido com os dados do tribunal.
 
-## Instalação
+## Rodar sem instalar nada (GitHub Actions)
+
+1. No GitHub, abra a aba **Actions** do repositório.
+2. Na lista à esquerda, clique em **Coleta ACPs MPDFT** e depois em **Run workflow**.
+3. Ajuste os anos e as datas (o padrão é 2010–2020). Na primeira vez, marque **teste** para uma
+   rodada curta. Clique em **Run workflow**.
+4. Quando a execução terminar, abra-a. O resumo mostra quantos registros vieram e o resultado do
+   diagnóstico. Em **Artifacts**, baixe `dados-acp-mpdft`: é um zip com os CSVs.
+
+A coleta completa de 2010–2020 pode levar algumas horas, porque há uma pausa de 1 s entre
+requisições. Se cair no meio, rode de novo: o cache faz ela retomar de onde parou.
+
+## Instalação local (opcional)
 
 ```bash
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate

@@ -35,6 +35,11 @@ def url_arquivo(ano: int) -> str:
     return f"{BASE}/noticias-{ano}-completo"
 
 
+def urls_candidatas(ano: int) -> list[str]:
+    """O arquivo 'completo' existe nos anos recentes; nos antigos, a categoria do ano."""
+    return [f"{BASE}/noticias-{ano}-completo", f"{BASE}/noticias-{ano}"]
+
+
 def _limpo(s: str) -> str:
     return re.sub(r"\s+", " ", s or "").strip()
 
@@ -166,7 +171,22 @@ def parse_artigo(html: str, url: str) -> dict:
 
 
 def listar_ano(cliente, ano: int, max_paginas: int | None = None) -> list[dict]:
-    url = url_arquivo(ano)
+    for url in urls_candidatas(ano):
+        try:
+            status, html = cliente.get(url)
+        except RuntimeError as e:
+            log.warning("Ano %s: falha em %s: %s", ano, url, e)
+            continue
+        if status == 200 and parse_listagem(html, url):
+            itens = _percorrer(cliente, ano, url, max_paginas)
+            if itens:
+                return itens
+        log.info("Ano %s: nada em %s (HTTP %s), tentando a próxima forma de URL", ano, url, status)
+    log.warning("Ano %s: nenhuma página de arquivo encontrada", ano)
+    return []
+
+
+def _percorrer(cliente, ano: int, url: str, max_paginas: int | None) -> list[dict]:
     start = 0
     vistos: dict[str, dict] = {}
     paginas = 0
@@ -177,6 +197,11 @@ def listar_ano(cliente, ano: int, max_paginas: int | None = None) -> list[dict]:
             break
         novos = 0
         for item in parse_listagem(html, url):
+            # descarta links de outros anos (barra lateral de "últimas notícias", redirecionamentos)
+            if item["data_lista"] and not item["data_lista"].startswith(str(ano)):
+                continue
+            if f"noticias-{ano}" not in item["url"] and "/noticias/noticias-" in item["url"]:
+                continue
             if item["url"] not in vistos:
                 item["ano_arquivo"] = ano
                 vistos[item["url"]] = item

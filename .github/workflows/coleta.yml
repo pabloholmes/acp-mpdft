@@ -1,0 +1,119 @@
+name: Coleta ACPs MPDFT
+
+# Rodar: aba "Actions" -> "Coleta ACPs MPDFT" -> "Run workflow".
+# Resultado: na página da execução, seção "Artifacts" -> baixar "dados-acp-mpdft".
+
+on:
+  workflow_dispatch:
+    inputs:
+      anos:
+        description: "Anos das notícias (ex.: 2010-2020 ou 2012,2015)"
+        default: "2010-2020"
+        required: true
+      desde:
+        description: "DataJud: ajuizamento a partir de (AAAA-MM-DD)"
+        default: "2010-01-01"
+        required: true
+      ate:
+        description: "DataJud: ajuizamento até (AAAA-MM-DD)"
+        default: "2020-12-31"
+        required: true
+      todas_noticias:
+        description: "Ler todas as notícias, não só as pré-filtradas pelo título (bem mais lento)"
+        type: boolean
+        default: false
+      jurisprudencia:
+        description: "Baixar também acórdãos do TJDFT (JurisDF)"
+        type: boolean
+        default: false
+      teste:
+        description: "Execução de teste: só 2 páginas por ano e 20 notícias"
+        type: boolean
+        default: false
+
+jobs:
+  coleta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      ACP_CONTATO: "pesquisa academica UnB/IPOL"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Instalar dependências
+        run: pip install -r requirements.txt pytest
+
+      - name: Testes offline
+        run: python -m pytest -q
+
+      # Guarda o cache de páginas baixadas: se a execução cair, a próxima retoma de onde parou.
+      - name: Restaurar cache de páginas
+        uses: actions/cache@v4
+        with:
+          path: dados/cache
+          key: cache-paginas-${{ github.run_id }}
+          restore-keys: cache-paginas-
+
+      - name: Diagnóstico (confere se o site responde e se os parsers funcionam)
+        continue-on-error: true
+        run: |
+          ANO=$(echo "${{ inputs.anos }}" | grep -oE '[0-9]{4}' | tail -1)
+          python -m acp_mpdft diagnostico --ano "$ANO" 2>&1 | tee dados_diagnostico.txt
+
+      - name: Notícias do MPDFT
+        continue-on-error: true
+        run: |
+          EXTRA=""
+          if [ "${{ inputs.todas_noticias }}" = "true" ]; then EXTRA="$EXTRA --todas"; fi
+          if [ "${{ inputs.teste }}" = "true" ]; then EXTRA="$EXTRA --max-paginas 2 --max-artigos 20"; fi
+          python -m acp_mpdft noticias --anos "${{ inputs.anos }}" $EXTRA
+
+      - name: DataJud (ACPs do TJDFT)
+        continue-on-error: true
+        run: |
+          EXTRA=""
+          if [ "${{ inputs.teste }}" = "true" ]; then EXTRA="--maximo 2000"; fi
+          python -m acp_mpdft datajud --classes 65 64 --desde "${{ inputs.desde }}" --ate "${{ inputs.ate }}" $EXTRA
+
+      - name: Cruzamento notícias × DataJud
+        continue-on-error: true
+        run: python -m acp_mpdft cruzar
+
+      - name: Jurisprudência do TJDFT
+        if: ${{ inputs.jurisprudencia }}
+        continue-on-error: true
+        run: |
+          EXTRA=""
+          if [ "${{ inputs.teste }}" = "true" ]; then EXTRA="--maximo 200"; fi
+          python -m acp_mpdft jurisprudencia $EXTRA
+
+      - name: Resumo
+        if: always()
+        run: |
+          mv dados_diagnostico.txt dados/ 2>/dev/null || true
+          {
+            echo "## Arquivos gerados"
+            echo '```'
+            python -c "import glob,pandas as pd; [print(f'{len(pd.read_csv(f)):>7} registros  {f}') for f in sorted(glob.glob('dados/*.csv'))]" || true
+            echo '```'
+            echo "## Diagnóstico"
+            echo '```'
+            cat dados/dados_diagnostico.txt 2>/dev/null | head -40
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar dados para download
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dados-acp-mpdft
+          path: |
+            dados/*.csv
+            dados/dados_diagnostico.txt
+          retention-days: 30

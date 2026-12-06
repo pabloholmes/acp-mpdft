@@ -103,10 +103,17 @@ def cmd_cruzar(args, cli: Cliente) -> None:
 
 
 def cmd_diagnostico(args, cli: Cliente) -> None:
-    url = noticias.url_arquivo(args.ano)
-    status, html = cli.get(url, cachear=False)
-    print(f"Arquivo {args.ano}: HTTP {status}, {len(html)} caracteres")
-    itens = noticias.parse_listagem(html, url)
+    itens, html, url = [], "", ""
+    for url in noticias.urls_candidatas(args.ano):
+        try:
+            status, html = cli.get(url, cachear=False)
+        except RuntimeError as e:
+            print(f"Arquivo {args.ano}: falha em {url}: {e}")
+            continue
+        itens = noticias.parse_listagem(html, url) if status == 200 else []
+        print(f"Arquivo {args.ano}: HTTP {status}, {len(html)} caracteres, {len(itens)} itens em {url}")
+        if itens:
+            break
     print(f"  {len(itens)} itens reconhecidos. Primeiros:")
     for i in itens[:5]:
         print(f"   - {i['data_lista']} | {i['titulo'][:80]} | {i['url']}")
@@ -136,7 +143,7 @@ def montar_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="comando", required=True)
 
     s = sub.add_parser("noticias", help="coleta notícias do MPDFT")
-    s.add_argument("--anos", default="2020-2026", help="ex.: 2020-2026 ou 2019,2021")
+    s.add_argument("--anos", default="2010-2020", help="ex.: 2010-2020 ou 2015,2018")
     s.add_argument("--todas", action="store_true",
                    help="baixa todas as notícias, não só as que passam no pré-filtro de título")
     s.add_argument("--max-paginas", type=int, help="limite de páginas por ano (para testes)")
