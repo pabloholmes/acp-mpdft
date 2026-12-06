@@ -7,16 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       anos:
-        description: "Anos das notícias (ex.: 2010-2020 ou 2012,2015)"
-        default: "2010-2020"
+        description: "Anos das notícias (ex.: 2017-2024 ou 2018,2020)"
+        default: "2017-2024"
         required: false
       desde:
-        description: "DataJud: ajuizamento a partir de (AAAA-MM-DD)"
-        default: "2010-01-01"
+        description: "Período: ações propostas a partir de (AAAA-MM-DD; vale o ano)"
+        default: "2017-01-01"
         required: true
       ate:
-        description: "DataJud: ajuizamento até (AAAA-MM-DD)"
-        default: "2020-12-31"
+        description: "Período: ações propostas até (AAAA-MM-DD; vale o ano)"
+        default: "2024-12-31"
         required: true
       noticias:
         description: "Coletar também as notícias do MPDFT (lento; fonte secundária)"

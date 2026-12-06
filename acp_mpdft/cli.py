@@ -219,7 +219,7 @@ def montar_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="comando", required=True)
 
     s = sub.add_parser("noticias", help="coleta notícias do MPDFT")
-    s.add_argument("--anos", default="2010-2020", help="ex.: 2010-2020 ou 2015,2018")
+    s.add_argument("--anos", default="2017-2024", help="ex.: 2017-2024 ou 2018,2020")
     s.add_argument("--todas", action="store_true",
                    help="baixa todas as notícias, não só as que passam no pré-filtro de título")
     s.add_argument("--max-paginas", type=int, help="limite de páginas por ano (para testes)")

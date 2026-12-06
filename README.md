@@ -35,12 +35,12 @@ enriquecido com os dados do tribunal.
 
 1. No GitHub, abra a aba **Actions** do repositório.
 2. Na lista à esquerda, clique em **Coleta ACPs MPDFT** e depois em **Run workflow**.
-3. Ajuste os anos e as datas (o padrão é 2010–2020). Na primeira vez, marque **teste** para uma
+3. Ajuste os anos e as datas (o padrão é 2017–2024: ações nativas do PJe, com texto das decisões). Na primeira vez, marque **teste** para uma
    rodada curta. Clique em **Run workflow**.
 4. Quando a execução terminar, abra-a. O resumo mostra quantos registros vieram e o resultado do
    diagnóstico. Em **Artifacts**, baixe `dados-acp-mpdft`: é um zip com os CSVs.
 
-A coleta completa de 2010–2020 pode levar algumas horas, porque há uma pausa de 1 s entre
+A coleta completa de 2017–2024 leva várias horas e pode precisar de mais de uma execução, porque há uma pausa de 1 s entre
 requisições. Se cair no meio, rode de novo: o cache faz ela retomar de onde parou.
 
 ## Instalação local (opcional)
@@ -57,11 +57,11 @@ pip install -r requirements.txt
 python -m acp_mpdft diagnostico --ano 2025
 
 # 1. Notícias (pré-filtra títulos; --todas baixa tudo e classifica pelo texto)
-python -m acp_mpdft noticias --anos 2018-2026
+python -m acp_mpdft noticias --anos 2017-2024
 python -m acp_mpdft noticias --anos 2024 --todas          # mais completo, mais lento
 
 # 2. Universo de ACPs no TJDFT (65 = ACP cível; 64 = improbidade)
-python -m acp_mpdft datajud --classes 65 --desde 2018-01-01
+python -m acp_mpdft datajud --classes 65 64 --desde 2017-01-01 --ate 2024-12-31
 
 # 3. Acórdãos
 python -m acp_mpdft jurisprudencia --consulta '"ação civil pública" "Ministério Público"'
