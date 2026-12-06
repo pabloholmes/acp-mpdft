@@ -158,9 +158,17 @@ def _um_processo(pje: PJe, numero: str, pasta_pdf: Path | None, so_mpdft: bool, 
     # só busca o polo ativo completo se o MP é o principal ou se há coautores
     ativo = pje.polo(pid, "poloAtivo") if (MPDFT_RE.search(ativo_resumo) or resumo.get("qntOutros")) else []
     autor_mpdft = any(MPDFT_RE.search(p.get("nome", "")) for p in ativo) or bool(MPDFT_RE.search(ativo_resumo))
+    num = item.get("numeroProcesso") or ""
     linha = {
-        "numero_processo": item.get("numeroProcesso"), "encontrado_pje": True, "id_pje": pid,
-        "autor_mpdft": autor_mpdft, "classe": item.get("classe"), "assunto_resumo": item.get("assunto"),
+        "numero_processo": num, "encontrado_pje": True, "id_pje": pid,
+        "ano_numero": num[11:15],
+        # PJe numera os processos nativos a partir de 07xxxxx; os demais são físicos migrados
+        "nativo_pje": num.startswith("07"),
+        "autor_mpdft": autor_mpdft,
+        "mpdft_autor_principal": bool(MPDFT_RE.search(ativo_resumo)),
+        # há outros autores além do MP (ex.: sindicato + MP, DF + MP)
+        "mpdft_com_outros_autores": bool(autor_mpdft and (len(ativo) > 1 or resumo.get("qntOutros"))),
+        "classe": item.get("classe"), "assunto_resumo": item.get("assunto"),
         "polo_ativo": _nomes(ativo) or ativo_resumo, "ultima_movimentacao": item.get("ultimaMovimentacao"),
         "arquivado": "Arquivado" in (item.get("ultimaMovimentacao") or ""),
     }

@@ -110,3 +110,10 @@ def test_checkpoint_e_limite_de_tempo():
     assert gravados == [2, 4]
     *_, situacao = pje.coletar(FakeCliente(), numeros, limite_minutos=-1)
     assert situacao == "limite de tempo"
+
+
+def test_marcadores_de_autoria_e_origem():
+    procs, *_ = pje.coletar(FakeCliente(), ["0733646-87.2020.8.07.0001"])
+    p = procs[0]
+    assert p["mpdft_autor_principal"] and not p["mpdft_com_outros_autores"]
+    assert p["ano_numero"] == "2020" and p["nativo_pje"] is True

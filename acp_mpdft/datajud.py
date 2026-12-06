@@ -59,6 +59,9 @@ def achatar(fonte: dict) -> tuple[dict, list[dict]]:
     numero = cnj_formatar(fonte.get("numeroProcesso", ""))
     linha = {
         "numero_processo": numero,
+        # ano do número CNJ = ano em que a ação foi proposta. Em processos físicos migrados para
+        # o PJe, o DataJud registra como "dataAjuizamento" a data da migração (ex.: 2018).
+        "ano_numero": numero[11:15] if len(numero) == 25 else "",
         "grau": fonte.get("grau"),
         "classe_codigo": classe.get("codigo"),
         "classe_nome": classe.get("nome"),
@@ -96,8 +99,9 @@ def buscar_por_classe(cliente, classes: list[int], desde: str | None = None, ate
                       tamanho: int = 1000, maximo: int | None = None):
     """Todas as ACPs (classes indicadas) do TJDFT, paginando com search_after.
 
-    O filtro de datas é aplicado aqui no cliente, porque o campo dataAjuizamento
-    não tem formato uniforme no índice.
+    O período é filtrado aqui, pelo ANO DO NÚMERO CNJ (ano da propositura), e não por
+    dataAjuizamento: nos processos físicos migrados para o PJe esse campo traz a data da
+    migração. Só o ano de `desde`/`ate` é usado.
     """
     processos, movimentos = [], []
     vistos: set[str] = set()
@@ -135,8 +139,8 @@ def buscar_por_classe(cliente, classes: list[int], desde: str | None = None, ate
                 continue
             vistos.add(chave)
             linha, movs = achatar(fonte)
-            d = linha["data_ajuizamento"]
-            if (desde and d and d < desde) or (ate and d and d > ate):
+            a = linha["ano_numero"]
+            if (desde and a and a < desde[:4]) or (ate and a and a > ate[:4]):
                 continue
             processos.append(linha)
             movimentos.extend(movs)

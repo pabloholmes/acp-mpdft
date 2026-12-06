@@ -33,3 +33,13 @@ def test_falha_no_meio_devolve_parcial():
 def test_total_nao_bate():
     _, _, conf = datajud.buscar_por_classe(FakeDJ([[_hit(1)]], total=5), [65])
     assert not conf["completo"] and conf["total_informado"] == 5 and conf["documentos_lidos"] == 1
+
+
+def test_periodo_pelo_ano_do_numero():
+    """Processo de 2005 migrado em 2018 fica fora de 2010-2020; um de 2012 migrado em 2021 fica dentro."""
+    def h(i, num, data):
+        return {"_id": str(i), "sort": [i], "_source": {"numeroProcesso": num, "grau": "G1",
+                "classe": {"codigo": 65}, "dataAjuizamento": data}}
+    pag = [[h(1, "01073726320058070001", "20180903000000"), h(2, "00102392320128070018", "20210827000000")]]
+    procs, _, _ = datajud.buscar_por_classe(FakeDJ(pag, total=2), [65], desde="2010-01-01", ate="2020-12-31")
+    assert [p["numero_processo"] for p in procs] == ["0010239-23.2012.8.07.0018"]

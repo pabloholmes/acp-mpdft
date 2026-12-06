@@ -159,10 +159,11 @@ def cmd_pje(args, cli: Cliente) -> None:
         dj = pd.read_csv(arq_dj, dtype=str).fillna("")
         if "grau" in dj:
             dj = dj[dj["grau"].isin(["G1", ""])]
+        ano = dj["numero_processo"].str[11:15]   # ano da propositura (ver datajud.py)
         if args.desde:
-            dj = dj[dj["data_ajuizamento"] >= args.desde]
+            dj = dj[ano >= args.desde[:4]]
         if args.ate:
-            dj = dj[dj["data_ajuizamento"] <= args.ate]
+            dj = dj[ano <= args.ate[:4]]
         numeros += dj["numero_processo"].tolist()
         log.info("%d números do DataJud no período", len(numeros))
     arq_not = args.saida / "noticias_artigos.csv"
