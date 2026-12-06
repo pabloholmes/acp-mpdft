@@ -13,6 +13,20 @@ Nenhuma fonte pública dá, sozinha, "todas as ACPs ajuizadas pelo MPDFT". Por i
 | **DataJud / CNJ** (API pública) | Universo das ACPs (classe 65) no TJDFT: vara, data, assuntos, movimentos | **Não traz partes**: não distingue MPDFT de DPDF, associações etc. |
 | **JurisDF / TJDFT** (API de jurisprudência) | Acórdãos (ementa, turma, relator, resultado) | Só o que chega ao 2º grau; partes não vêm estruturadas |
 
+**Fonte principal: consulta pública do PJe do TJDFT** (comando `pje`). A partir dos números de
+ACP do DataJud, consulta cada processo na API da consulta pública e:
+- identifica se o MPDFT está no polo ativo (resolve a falta de partes no DataJud);
+- grava partes, vara, assunto, data de distribuição e situação (`pje_processos.csv`);
+- lista os documentos públicos (`pje_documentos.csv`);
+- baixa o texto das primeiras decisões e das sentenças (`pje_textos.csv`). A primeira decisão
+  costuma resumir fatos, pedidos e a promotoria autora; a petição inicial do MP não é pública
+  nos processos nativos do PJe;
+- com `--volumes`, baixa o PDF do volume 1 dos processos físicos migrados, que contém a
+  inicial (imagem escaneada, precisa de OCR).
+
+A busca por nome de parte no PJe só devolve processos ativos, por isso o universo vem do DataJud
+e a consulta ao PJe é feita número a número (funciona também para arquivados).
+
 O comando `cruzar` liga as duas primeiras: pega os números CNJ citados nas notícias e busca os
 metadados judiciais no DataJud. O resultado é um conjunto de ACPs **confirmadamente do MPDFT**,
 enriquecido com os dados do tribunal.

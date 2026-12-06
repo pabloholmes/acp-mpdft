@@ -9,7 +9,7 @@ on:
       anos:
         description: "Anos das notícias (ex.: 2010-2020 ou 2012,2015)"
         default: "2010-2020"
-        required: true
+        required: false
       desde:
         description: "DataJud: ajuizamento a partir de (AAAA-MM-DD)"
         default: "2010-01-01"
@@ -18,8 +18,12 @@ on:
         description: "DataJud: ajuizamento até (AAAA-MM-DD)"
         default: "2020-12-31"
         required: true
-      todas_noticias:
-        description: "Ler todas as notícias, não só as pré-filtradas pelo título (bem mais lento)"
+      noticias:
+        description: "Coletar também as notícias do MPDFT (lento; fonte secundária)"
+        type: boolean
+        default: false
+      volumes:
+        description: "PJe: baixar o PDF do volume 1 dos processos físicos migrados (contém a inicial)"
         type: boolean
         default: false
       jurisprudencia:
@@ -61,16 +65,17 @@ jobs:
           restore-keys: cache-paginas-
 
       - name: Diagnóstico (confere se o site responde e se os parsers funcionam)
+        if: ${{ inputs.noticias }}
         continue-on-error: true
         run: |
           ANO=$(echo "${{ inputs.anos }}" | grep -oE '[0-9]{4}' | tail -1)
           python -m acp_mpdft diagnostico --ano "$ANO" 2>&1 | tee dados_diagnostico.txt
 
       - name: Notícias do MPDFT
+        if: ${{ inputs.noticias }}
         continue-on-error: true
         run: |
           EXTRA=""
-          if [ "${{ inputs.todas_noticias }}" = "true" ]; then EXTRA="$EXTRA --todas"; fi
           if [ "${{ inputs.teste }}" = "true" ]; then EXTRA="$EXTRA --max-paginas 2 --max-artigos 20"; fi
           python -m acp_mpdft noticias --anos "${{ inputs.anos }}" $EXTRA
 
@@ -81,7 +86,16 @@ jobs:
           if [ "${{ inputs.teste }}" = "true" ]; then EXTRA="--maximo 2000"; fi
           python -m acp_mpdft datajud --classes 65 64 --desde "${{ inputs.desde }}" --ate "${{ inputs.ate }}" $EXTRA
 
+      - name: PJe (partes, decisões e sentenças das ACPs)
+        continue-on-error: true
+        run: |
+          EXTRA=""
+          if [ "${{ inputs.volumes }}" = "true" ]; then EXTRA="$EXTRA --volumes"; fi
+          if [ "${{ inputs.teste }}" = "true" ]; then EXTRA="$EXTRA --maximo 40"; fi
+          python -m acp_mpdft --pausa 0.6 pje --desde "${{ inputs.desde }}" --ate "${{ inputs.ate }}" $EXTRA
+
       - name: Cruzamento notícias × DataJud
+        if: ${{ inputs.noticias }}
         continue-on-error: true
         run: python -m acp_mpdft cruzar
 
@@ -116,4 +130,5 @@ jobs:
           path: |
             dados/*.csv
             dados/dados_diagnostico.txt
+            dados/pdfs/
           retention-days: 30

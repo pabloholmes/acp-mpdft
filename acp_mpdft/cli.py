@@ -132,6 +132,40 @@ def cmd_diagnostico(args, cli: Cliente) -> None:
         print("HTML gravado em diagnostico_arquivo.html")
 
 
+def cmd_pje(args, cli: Cliente) -> None:
+    from . import pje
+    numeros: list[str] = []
+    arq_dj = args.saida / "datajud_acps_tjdft.csv"
+    if arq_dj.exists():
+        dj = pd.read_csv(arq_dj, dtype=str).fillna("")
+        if "grau" in dj:
+            dj = dj[dj["grau"].isin(["G1", ""])]
+        if args.desde:
+            dj = dj[dj["data_ajuizamento"] >= args.desde]
+        if args.ate:
+            dj = dj[dj["data_ajuizamento"] <= args.ate]
+        numeros += dj["numero_processo"].tolist()
+        log.info("%d números do DataJud no período", len(numeros))
+    arq_not = args.saida / "noticias_artigos.csv"
+    if arq_not.exists():
+        nt = pd.read_csv(arq_not, dtype=str).fillna("")
+        for v in nt.get("numeros_cnj_tjdft", []):
+            numeros += [x.strip() for x in v.split("|") if x.strip()]
+    for f in args.numeros or []:
+        numeros += [x.strip() for x in Path(f).read_text().split() if x.strip()]
+    numeros = list(dict.fromkeys(numeros))
+    if not numeros:
+        sys.exit("Nenhum número de processo. Rode antes 'datajud' (e/ou 'noticias') ou use --numeros ARQ.")
+    log.info("Consultando %d processos no PJe", len(numeros))
+    procs, docs, textos = pje.coletar(cli, numeros, pasta_pdf=(args.saida / "pdfs") if args.volumes else None,
+                                      so_mpdft=not args.todos, max_processos=args.maximo)
+    _salvar(procs, args.saida / "pje_processos.csv")
+    _salvar(docs, args.saida / "pje_documentos.csv")
+    _salvar(textos, args.saida / "pje_textos.csv")
+    n_mp = sum(1 for p in procs if p.get("autor_mpdft"))
+    print(f"{len(procs)} processos consultados; {n_mp} com o MPDFT no polo ativo; {len(textos)} textos de decisões/sentenças.")
+
+
 def cmd_sonda(args, cli: Cliente) -> None:
     from . import sonda
     cli.tentativas = 2
@@ -179,6 +213,16 @@ def montar_parser() -> argparse.ArgumentParser:
     s.add_argument("--todas-noticias", action="store_true",
                    help="usa números de todas as notícias, não só das que mencionam ACP")
     s.set_defaults(func=cmd_cruzar)
+
+    s = sub.add_parser("pje", help="partes, decisões e sentenças das ACPs na consulta pública do PJe")
+    s.add_argument("--desde", help="filtra os números do DataJud por ajuizamento (AAAA-MM-DD)")
+    s.add_argument("--ate", help="idem, data máxima")
+    s.add_argument("--numeros", nargs="+", metavar="ARQ", help="arquivo(s) texto com números CNJ, um por linha")
+    s.add_argument("--todos", action="store_true", help="detalha também ACPs que não são do MPDFT")
+    s.add_argument("--volumes", action="store_true",
+                   help="baixa o PDF do volume 1 dos processos físicos migrados (contém a inicial)")
+    s.add_argument("--maximo", type=int, help="limite de processos (para testes)")
+    s.set_defaults(func=cmd_pje)
 
     s = sub.add_parser("sonda", help="verifica o que cada fonte responde (PJe, MPDFT, DataJud...)")
     s.set_defaults(func=cmd_sonda)

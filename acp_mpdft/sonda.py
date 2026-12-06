@@ -12,7 +12,7 @@ from pathlib import Path
 from bs4 import BeautifulSoup
 
 ALVOS = {
-    "pje_1g_consulta": "https://pje.tjdft.jus.br/consultapublica/ConsultaPublica/listView.seam",
+    "pje_api": "https://pje-consultapublica-api.tjdft.jus.br/v1/processos?page=0&numeroProcesso=0733646-87.2020.8.07.0001",
     "tjdft_acp_fisicos": "https://cache-internet.tjdft.jus.br/csp/sistj/consultaAcaoCivilPublica.csp",
     "mpdft_noticias": "https://www.mpdft.mp.br/portal/index.php/comunicacao-menu/sala-de-imprensa/noticias",
     "jurisdf": "https://jurisdf.tjdft.jus.br/",
@@ -62,7 +62,7 @@ def rodar(cliente, pasta: Path) -> str:
             continue
         saida.append(f"HTTP {status}, {len(html)} caracteres")
         (pasta / f"sonda_{nome}.html").write_text(html, encoding="utf-8")
-        if html.lstrip().startswith("<") and nome != "datajud":
+        if html.lstrip().startswith("<") and nome not in ("datajud", "pje_api"):
             saida.extend(descrever(html))
         else:
             saida.append(html[:300])
