@@ -132,6 +132,12 @@ def cmd_diagnostico(args, cli: Cliente) -> None:
         print("HTML gravado em diagnostico_arquivo.html")
 
 
+def cmd_sonda(args, cli: Cliente) -> None:
+    from . import sonda
+    cli.tentativas = 2
+    print(sonda.rodar(cli, args.saida / "sonda"))
+
+
 # ------------------------------------------------------------------- parser
 def montar_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="acp_mpdft", description=__doc__,
@@ -173,6 +179,9 @@ def montar_parser() -> argparse.ArgumentParser:
     s.add_argument("--todas-noticias", action="store_true",
                    help="usa números de todas as notícias, não só das que mencionam ACP")
     s.set_defaults(func=cmd_cruzar)
+
+    s = sub.add_parser("sonda", help="verifica o que cada fonte responde (PJe, MPDFT, DataJud...)")
+    s.set_defaults(func=cmd_sonda)
 
     s = sub.add_parser("diagnostico", help="testa os parsers numa página real")
     s.add_argument("--ano", type=int, default=2025)

@@ -1,0 +1,31 @@
+name: Sonda das fontes
+
+# Um clique: Actions -> "Sonda das fontes" -> Run workflow. Leva cerca de 1 minuto.
+# Mostra no resumo se PJe, MPDFT, JurisDF e DataJud respondem e como é o formulário do PJe.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  sonda:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Sonda
+        run: python -m acp_mpdft sonda 2>&1 | tee sonda.txt
+      - name: Resumo
+        if: always()
+        run: |
+          { echo '```'; cat sonda.txt | head -150; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sonda-html
+          path: dados/sonda/
+          retention-days: 14
