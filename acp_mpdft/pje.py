@@ -18,12 +18,23 @@ A petição inicial do MP NÃO é pública nos processos nativos do PJe. O subst
 primeira decisão (recebimento/liminar), que costuma resumir fatos, pedidos e a promotoria
 autora, e a sentença. Em processos físicos migrados, o "1_VOLUME" contém a inicial (PDF
 escaneado, exige OCR).
+
+Garantias contra perda de dados:
+- nenhuma falha é silenciosa: erro de rede, bloqueio (403/429), resposta inválida ou página
+  faltando levantam ErroFonte; o processo vai para a lista de falhas e é tentado de novo na
+  próxima execução;
+- resposta inválida não entra no cache (não "envenena" execuções futuras);
+- um processo só entra nas tabelas quando TODAS as suas consultas deram certo;
+- se a fonte começa a recusar tudo (muitas falhas seguidas), a coleta para em vez de
+  marcar centenas de processos como falha;
+- checkpoint: as tabelas são gravadas a cada N processos.
 """
 from __future__ import annotations
 
 import json
 import logging
 import re
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -39,41 +50,51 @@ NOMES_MPDFT = ["MINISTERIO PUBLICO DO DF E DOS TERRITORIOS",
                "MINISTERIO PUBLICO DO DISTRITO FEDERAL E DOS TERRITORIOS"]
 TIPO_DOC_RE = re.compile(r"\(([^()]+)\)\s*$")
 DATA_DOC_RE = re.compile(r"^(\d{2})/(\d{2})/(\d{4})")
+MAX_FALHAS_SEGUIDAS = 15
+
+
+class ErroFonte(Exception):
+    """A fonte não devolveu uma resposta válida (rede, bloqueio, erro do servidor, JSON inválido)."""
 
 
 class PJe:
     def __init__(self, cliente):
         self.c = cliente
 
-    def _json(self, caminho: str) -> dict | None:
-        status, texto = self.c.get(API + caminho)
-        if status != 200:
-            log.warning("PJe HTTP %s em %s", status, caminho[:120])
-            return None
+    def _json(self, caminho: str) -> dict:
+        url = API + caminho
         try:
-            return json.loads(texto)
+            status, texto = self.c.get(url)
+        except RuntimeError as e:  # rede: o Cliente já tentou de novo várias vezes
+            raise ErroFonte(f"rede: {e}") from e
+        try:
+            j = json.loads(texto) if status == 200 else None
         except ValueError:
-            log.warning("PJe: resposta não-JSON em %s", caminho[:120])
-            return None
+            j = None
+        if not isinstance(j, dict) or j.get("status") not in (None, "ok"):
+            if hasattr(self.c, "invalidar"):
+                self.c.invalidar("GET", url)
+            raise ErroFonte(f"HTTP {status} em {caminho[:90]}: {texto[:120]!r}")
+        return j
 
-    def _paginas(self, caminho: str, max_paginas: int = 40) -> list[dict]:
+    def _paginas(self, caminho: str, max_paginas: int = 60) -> list[dict]:
         itens, pagina = [], 0
         sep = "&" if "?" in caminho else "?"
-        while pagina < max_paginas:
+        while True:
             j = self._json(f"{caminho}{sep}page={pagina}")
-            if not j:
-                break
             itens.extend(j.get("result") or [])
-            info = j.get("pageInfo") or {}
-            if not info.get("last") or pagina + 1 >= info["last"]:
-                break
+            ultima = (j.get("pageInfo") or {}).get("last") or 0
+            if pagina + 1 >= ultima:
+                return itens
             pagina += 1
-        return itens
+            if pagina >= max_paginas:
+                raise ErroFonte(f"mais de {max_paginas} páginas em {caminho[:80]}")
 
     # ------------------------------------------------------------ consultas
     def por_numero(self, numero: str) -> dict | None:
+        """None = o PJe respondeu que o processo não existe na consulta pública."""
         j = self._json(f"processos?page=0&numeroProcesso={quote(cnj_formatar(numero))}")
-        res = (j or {}).get("result") or []
+        res = j.get("result") or []
         return res[0] if res else None
 
     def por_nome(self, nome: str, classe: str, inicio: str, fim: str) -> list[dict]:
@@ -82,7 +103,7 @@ class PJe:
         return self._paginas(q)
 
     def dados(self, pid: str) -> dict:
-        return ((self._json(f"processos/{pid}/dados") or {}).get("result")) or {}
+        return self._json(f"processos/{pid}/dados").get("result") or {}
 
     def polo(self, pid: str, qual: str) -> list[dict]:
         return self._paginas(f"processos/{pid}/{qual}")
@@ -90,12 +111,8 @@ class PJe:
     def documentos(self, pid: str) -> list[dict]:
         return self._paginas(f"processos/{pid}/documentos")
 
-    def movimentacoes(self, pid: str, max_paginas: int = 10) -> list[dict]:
-        return self._paginas(f"processos/{pid}/movimentacoes", max_paginas=max_paginas)
-
     def texto_documento(self, id_doc: str) -> str:
-        j = self._json(f"documentos/{id_doc}") or {}
-        html = (j.get("result") or {}).get("documento")
+        html = (self._json(f"documentos/{id_doc}").get("result") or {}).get("documento")
         if not html:
             return ""
         return re.sub(r"[ \t]+", " ", BeautifulSoup(html, "lxml").get_text("\n")).strip()
@@ -108,13 +125,15 @@ class PJe:
                               headers={"Content-Type": "application/json", "Accept": "application/json"})
         if r.status_code == 200 and r.content[:4] == b"%PDF":
             destino.parent.mkdir(parents=True, exist_ok=True)
-            destino.write_bytes(r.content)
+            tmp = destino.with_suffix(".part")
+            tmp.write_bytes(r.content)
+            tmp.replace(destino)  # nunca deixa PDF pela metade com o nome final
             return True
         log.warning("PDF %s: HTTP %s", id_doc[:12], r.status_code)
         return False
 
 
-def _nomes(partes: list[dict]) -> str:
+def _nomes(partes) -> str:
     return " | ".join(p.get("nome", "") for p in partes)
 
 
@@ -128,84 +147,101 @@ def _data_doc(desc: str) -> str:
     return f"{m.group(3)}-{m.group(2)}-{m.group(1)}" if m else ""
 
 
+def _um_processo(pje: PJe, numero: str, pasta_pdf: Path | None, so_mpdft: bool, n_decisoes: int):
+    """Consulta tudo de um processo. Ou devolve tudo, ou levanta ErroFonte (nada pela metade)."""
+    item = pje.por_numero(numero)
+    if not item:
+        return {"numero_processo": cnj_formatar(numero), "encontrado_pje": False}, [], []
+    pid = item["idProcesso"]
+    resumo = (item.get("partes") or {}).get("poloAtivo") or {}
+    ativo_resumo = resumo.get("nomeParte", "")
+    # só busca o polo ativo completo se o MP é o principal ou se há coautores
+    ativo = pje.polo(pid, "poloAtivo") if (MPDFT_RE.search(ativo_resumo) or resumo.get("qntOutros")) else []
+    autor_mpdft = any(MPDFT_RE.search(p.get("nome", "")) for p in ativo) or bool(MPDFT_RE.search(ativo_resumo))
+    linha = {
+        "numero_processo": item.get("numeroProcesso"), "encontrado_pje": True, "id_pje": pid,
+        "autor_mpdft": autor_mpdft, "classe": item.get("classe"), "assunto_resumo": item.get("assunto"),
+        "polo_ativo": _nomes(ativo) or ativo_resumo, "ultima_movimentacao": item.get("ultimaMovimentacao"),
+        "arquivado": "Arquivado" in (item.get("ultimaMovimentacao") or ""),
+    }
+    if so_mpdft and not autor_mpdft:
+        return linha, [], []
+
+    d = pje.dados(pid)
+    passivo = pje.polo(pid, "poloPassivo")
+    outros = pje.polo(pid, "outrosInteressados")
+    docs = pje.documentos(pid)
+    linha.update({
+        "data_distribuicao": (d.get("dataDistribuicao") or "")[:10],
+        "classe_completa": d.get("classeJudicial"), "assunto": d.get("assunto"),
+        "orgao_julgador": d.get("orgaoJulgador"), "jurisdicao": d.get("jurisdicao"),
+        "processo_referencia": d.get("numeroProcessoReferencia"),
+        "polo_passivo": _nomes(passivo), "n_polo_passivo": len(passivo),
+        "outros_interessados": _nomes(o for o in outros if o.get("tipo") != "ADVOGADO"),
+        "n_documentos": len(docs),
+        "processo_fisico_migrado": any(x.get("binario") and "VOLUME" in (x.get("descricao") or "") for x in docs),
+    })
+    documentos = [{"numero_processo": linha["numero_processo"], "id_documento": x.get("id"),
+                   "descricao": x.get("descricao"), "tipo": _tipo_doc(x.get("descricao")),
+                   "data": _data_doc(x.get("descricao")), "binario": x.get("binario")} for x in docs]
+    # a API lista do mais novo para o mais antigo
+    antigos = list(reversed(docs))
+    decisoes = [x for x in antigos if not x.get("binario") and _tipo_doc(x.get("descricao")) == "DECISÃO"][:n_decisoes]
+    sentencas = [x for x in antigos if not x.get("binario") and "SENTEN" in _tipo_doc(x.get("descricao"))]
+    textos = []
+    for x in decisoes + sentencas:
+        textos.append({"numero_processo": linha["numero_processo"], "id_documento": x["id"],
+                       "tipo": _tipo_doc(x.get("descricao")), "data": _data_doc(x.get("descricao")),
+                       "ordem": "primeiras_decisoes" if x in decisoes else "sentenca",
+                       "texto": pje.texto_documento(x["id"])})
+    linha["n_textos"] = len(textos)
+    if pasta_pdf is not None:
+        vol1 = [x for x in docs if x.get("binario") and re.search(r"\b1_VOLUME\b", x.get("descricao") or "")]
+        for x in vol1[:1]:
+            destino = pasta_pdf / f"{linha['numero_processo']}_volume1.pdf"
+            linha["pdf_volume1"] = str(destino) if pje.baixar_pdf(x["id"], destino) else "FALHOU"
+    return linha, documentos, textos
+
+
 def coletar(cliente, numeros: list[str], pasta_pdf: Path | None = None, so_mpdft: bool = True,
-            n_decisoes: int = 3, max_processos: int | None = None, limite_minutos: float | None = None):
+            n_decisoes: int = 3, max_processos: int | None = None, limite_minutos: float | None = None,
+            checkpoint=None, a_cada: int = 100):
     """Para cada número: partes (identifica o MPDFT como autor), dados, documentos e textos.
 
-    Com limite_minutos, para antes do prazo e devolve o que já coletou; como as respostas
-    ficam em cache, a próxima execução passa rápido pelo que já foi baixado e continua.
-    Devolve (processos, documentos, textos, completo).
+    Devolve (processos, documentos, textos, falhas, situacao), em que situacao é
+    "completo", "limite de tempo" ou "fonte recusando". Como as respostas boas ficam em cache,
+    rodar de novo passa rápido pelo que já foi baixado e tenta outra vez as falhas.
+    `checkpoint(processos, documentos, textos, falhas)` é chamado a cada `a_cada` processos.
     """
-    import time
     fim = time.monotonic() + limite_minutos * 60 if limite_minutos else None
     pje = PJe(cliente)
-    processos, documentos, textos = [], [], []
-    completo = True
+    processos, documentos, textos, falhas = [], [], [], []
+    situacao, seguidas = "completo", 0
     for i, numero in enumerate(numeros, 1):
         if max_processos and i > max_processos:
             break
         if fim and time.monotonic() > fim:
-            log.warning("Limite de tempo atingido: %d de %d processos. Rode de novo para continuar.",
-                        i - 1, len(numeros))
-            completo = False
+            situacao = "limite de tempo"
+            log.warning("Limite de tempo: parei em %d de %d processos.", i - 1, len(numeros))
             break
-        item = pje.por_numero(numero)
-        if not item:
-            processos.append({"numero_processo": cnj_formatar(numero), "encontrado_pje": False})
+        try:
+            linha, docs, txts = _um_processo(pje, numero, pasta_pdf, so_mpdft, n_decisoes)
+        except ErroFonte as e:
+            falhas.append({"numero_processo": cnj_formatar(numero), "erro": str(e)[:300]})
+            seguidas += 1
+            log.warning("Falha em %s: %s", numero, e)
+            if seguidas >= MAX_FALHAS_SEGUIDAS:
+                situacao = "fonte recusando"
+                log.error("%d falhas seguidas: a fonte parece estar bloqueando ou fora do ar. Parei.", seguidas)
+                break
             continue
-        pid = item["idProcesso"]
-        resumo = (item.get("partes") or {}).get("poloAtivo") or {}
-        ativo_resumo = resumo.get("nomeParte", "")
-        # só busca o polo ativo completo se o MP é o principal ou se há coautores
-        ativo = pje.polo(pid, "poloAtivo") if (MPDFT_RE.search(ativo_resumo) or resumo.get("qntOutros")) else []
-        autor_mpdft = any(MPDFT_RE.search(p.get("nome", "")) for p in ativo) or bool(MPDFT_RE.search(ativo_resumo))
-        linha = {
-            "numero_processo": item.get("numeroProcesso"), "encontrado_pje": True, "id_pje": pid,
-            "autor_mpdft": autor_mpdft, "classe": item.get("classe"), "assunto_resumo": item.get("assunto"),
-            "polo_ativo": _nomes(ativo) or ativo_resumo, "ultima_movimentacao": item.get("ultimaMovimentacao"),
-            "arquivado": "Arquivado" in (item.get("ultimaMovimentacao") or ""),
-        }
-        if so_mpdft and not autor_mpdft:
-            processos.append(linha)
-            continue
-
-        d = pje.dados(pid)
-        passivo = pje.polo(pid, "poloPassivo")
-        outros = pje.polo(pid, "outrosInteressados")
-        docs = pje.documentos(pid)
-        linha.update({
-            "data_distribuicao": (d.get("dataDistribuicao") or "")[:10],
-            "classe_completa": d.get("classeJudicial"), "assunto": d.get("assunto"),
-            "orgao_julgador": d.get("orgaoJulgador"), "jurisdicao": d.get("jurisdicao"),
-            "processo_referencia": d.get("numeroProcessoReferencia"),
-            "polo_passivo": _nomes(passivo), "n_polo_passivo": len(passivo),
-            "outros_interessados": _nomes(o for o in outros if o.get("tipo") != "ADVOGADO") if outros else "",
-            "n_documentos": len(docs),
-            "processo_fisico_migrado": any(x.get("binario") and "VOLUME" in (x.get("descricao") or "") for x in docs),
-        })
+        seguidas = 0
         processos.append(linha)
-
-        # documentos: a API lista do mais novo para o mais antigo
-        for x in docs:
-            documentos.append({"numero_processo": linha["numero_processo"], "id_documento": x.get("id"),
-                               "descricao": x.get("descricao"), "tipo": _tipo_doc(x.get("descricao")),
-                               "data": _data_doc(x.get("descricao")), "binario": x.get("binario")})
-        antigos = list(reversed(docs))
-        decisoes = [x for x in antigos if not x.get("binario") and _tipo_doc(x.get("descricao")) == "DECISÃO"][:n_decisoes]
-        sentencas = [x for x in antigos if not x.get("binario") and "SENTEN" in _tipo_doc(x.get("descricao"))]
-        for x in decisoes + sentencas:
-            t = pje.texto_documento(x["id"])
-            textos.append({"numero_processo": linha["numero_processo"], "id_documento": x["id"],
-                           "tipo": _tipo_doc(x.get("descricao")), "data": _data_doc(x.get("descricao")),
-                           "ordem": "primeiras_decisoes" if x in decisoes else "sentenca",
-                           "texto": t})
-        if pasta_pdf is not None:
-            vol1 = [x for x in docs if x.get("binario") and re.search(r"\b1_VOLUME\b", x.get("descricao") or "")]
-            for x in vol1[:1]:
-                destino = pasta_pdf / f"{linha['numero_processo']}_volume1.pdf"
-                if pje.baixar_pdf(x["id"], destino):
-                    linha["pdf_volume1"] = str(destino)
-        if i % 25 == 0:
+        documentos.extend(docs)
+        textos.extend(txts)
+        if i % a_cada == 0:
             n_mp = sum(1 for p in processos if p.get("autor_mpdft"))
-            log.info("PJe: %d/%d processos lidos, %d do MPDFT", i, len(numeros), n_mp)
-    return processos, documentos, textos, completo
+            log.info("PJe: %d/%d processos, %d do MPDFT, %d falhas", i, len(numeros), n_mp, len(falhas))
+            if checkpoint:
+                checkpoint(processos, documentos, textos, falhas)
+    return processos, documentos, textos, falhas, situacao

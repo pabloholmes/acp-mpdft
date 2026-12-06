@@ -43,16 +43,27 @@ RESP = {
 
 
 class FakeCliente:
+    def __init__(self, extra=None, quebrados=()):
+        self.resp = dict(RESP, **(extra or {}))
+        self.quebrados = set(quebrados)   # caminhos que devolvem erro 500
+        self.invalidados = []
+
     def get(self, url, **kw):
         chave = unquote(url.replace(pje.API, ""))
-        if chave in RESP:
-            return 200, json.dumps(RESP[chave])
+        if chave in self.quebrados:
+            return 500, "erro interno"
+        if chave in self.resp:
+            return 200, json.dumps(self.resp[chave])
         return 404, "{}"
+
+    def invalidar(self, metodo, url, corpo=None):
+        self.invalidados.append(url)
 
 
 def test_coletar():
-    procs, docs, textos, completo = pje.coletar(FakeCliente(), ["07336468720208070001", "0000001-00.2019.8.07.0001"])
-    assert completo
+    procs, docs, textos, falhas, situacao = pje.coletar(
+        FakeCliente(), ["07336468720208070001", "0000001-00.2019.8.07.0001"])
+    assert situacao == "completo" and not falhas
     mp, dp = procs
     assert mp["autor_mpdft"] and mp["arquivado"]
     assert mp["data_distribuicao"] == "2020-10-13" and mp["orgao_julgador"] == "6ª Vara Cível de Brasília"
@@ -64,3 +75,38 @@ def test_coletar():
     tipos = {t["ordem"]: t for t in textos}
     assert "ESPEC" in tipos["primeiras_decisoes"]["texto"]
     assert "procedente" in tipos["sentenca"]["texto"]
+
+
+def test_falha_no_meio_nao_gera_linha_pela_metade():
+    """Se a 2ª página de documentos falha, o processo inteiro vai para falhas (nada parcial)."""
+    cli = FakeCliente(quebrados={f"processos/{PID}/documentos?page=1"})
+    procs, docs, textos, falhas, situacao = pje.coletar(
+        cli, ["0733646-87.2020.8.07.0001", "0000001-00.2019.8.07.0001"])
+    assert [p["numero_processo"] for p in procs] == ["0000001-00.2019.8.07.0001"]
+    assert not docs and not textos
+    assert falhas[0]["numero_processo"] == "0733646-87.2020.8.07.0001"
+    assert situacao == "completo"          # seguiu para o próximo processo
+
+
+def test_resposta_invalida_sai_do_cache():
+    extra = {f"processos/{PID}/dados": {"status": "erro", "messages": ["indisponível"]}}
+    cli = FakeCliente(extra=extra)
+    _, _, _, falhas, _ = pje.coletar(cli, ["0733646-87.2020.8.07.0001"])
+    assert falhas and any("/dados" in u for u in cli.invalidados)
+
+
+def test_para_quando_a_fonte_recusa_tudo():
+    numeros = [f"{i:07d}-00.2019.8.07.0001" for i in range(40)]
+    quebrados = {f"processos?page=0&numeroProcesso={n}" for n in numeros}
+    procs, _, _, falhas, situacao = pje.coletar(FakeCliente(quebrados=quebrados), numeros)
+    assert situacao == "fonte recusando"
+    assert len(falhas) == pje.MAX_FALHAS_SEGUIDAS and not procs
+
+
+def test_checkpoint_e_limite_de_tempo():
+    gravados = []
+    numeros = ["0000001-00.2019.8.07.0001"] * 5
+    pje.coletar(FakeCliente(), numeros, checkpoint=lambda *a: gravados.append(len(a[0])), a_cada=2)
+    assert gravados == [2, 4]
+    *_, situacao = pje.coletar(FakeCliente(), numeros, limite_minutos=-1)
+    assert situacao == "limite de tempo"

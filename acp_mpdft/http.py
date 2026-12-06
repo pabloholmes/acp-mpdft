@@ -51,8 +51,11 @@ class Cliente:
                cachear: bool = True) -> tuple[int, str]:
         arq = self._chave(metodo, url, json_corpo)
         if self.usar_cache and cachear and arq.exists():
-            dados = json.loads(arq.read_text(encoding="utf-8"))
-            return dados["status"], dados["texto"]
+            try:
+                dados = json.loads(arq.read_text(encoding="utf-8"))
+                return dados["status"], dados["texto"]
+            except (ValueError, KeyError):
+                arq.unlink()  # arquivo corrompido: baixa de novo
 
         ultimo_erro: Exception | None = None
         for i in range(self.tentativas):
@@ -75,10 +78,18 @@ class Cliente:
             texto = r.text
             if cachear and r.status_code == 200:
                 arq.parent.mkdir(parents=True, exist_ok=True)
-                arq.write_text(json.dumps({"url": url, "status": r.status_code, "texto": texto},
+                tmp = arq.with_suffix(".tmp")
+                tmp.write_text(json.dumps({"url": url, "status": r.status_code, "texto": texto},
                                           ensure_ascii=False), encoding="utf-8")
+                tmp.replace(arq)  # gravação atômica: nunca fica arquivo de cache pela metade
             return r.status_code, texto
         raise RuntimeError(f"Desisti de {url}: {ultimo_erro}")
+
+    def invalidar(self, metodo: str, url: str, corpo: object | None = None) -> None:
+        """Remove do cache uma resposta que se revelou inválida."""
+        arq = self._chave(metodo, url, corpo)
+        if arq.exists():
+            arq.unlink()
 
     def get(self, url: str, **kw) -> tuple[int, str]:
         return self._pedir("GET", url, **kw)

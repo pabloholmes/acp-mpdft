@@ -191,7 +191,11 @@ def _percorrer(cliente, ano: int, url: str, max_paginas: int | None) -> list[dic
     vistos: dict[str, dict] = {}
     paginas = 0
     while url:
-        status, html = cliente.get(url)
+        try:
+            status, html = cliente.get(url)
+        except RuntimeError as e:
+            log.error("Ano %s: falha de rede em %s: %s (listagem do ano ficou parcial)", ano, url, e)
+            break
         if status != 200:
             log.warning("Arquivo %s: HTTP %s em %s", ano, status, url)
             break
@@ -220,10 +224,16 @@ def _percorrer(cliente, ano: int, url: str, max_paginas: int | None) -> list[dic
 
 
 def coletar(cliente, anos: list[int], todas: bool = False, max_paginas: int | None = None,
-            max_artigos: int | None = None):
-    """Devolve (lista_de_itens, artigos_baixados)."""
+            max_artigos: int | None = None, limite_minutos: float | None = None):
+    """Devolve (lista_de_itens, artigos_baixados, falhas, situacao)."""
+    import time
+    fim = time.monotonic() + limite_minutos * 60 if limite_minutos else None
+    situacao = "completo"
     lista: list[dict] = []
     for ano in anos:
+        if fim and time.monotonic() > fim:
+            situacao = "limite de tempo"
+            break
         lista.extend(listar_ano(cliente, ano, max_paginas=max_paginas))
     for item in lista:
         item["passa_filtro_titulo"] = bool(FILTRO_TITULO.search(item["titulo"]))
@@ -233,15 +243,20 @@ def coletar(cliente, anos: list[int], todas: bool = False, max_paginas: int | No
         alvo = alvo[:max_artigos]
     log.info("%d notícias listadas; baixando %d artigos", len(lista), len(alvo))
 
-    artigos = []
+    artigos, falhas = [], []
     for n, item in enumerate(alvo, 1):
+        if fim and time.monotonic() > fim:
+            situacao = "limite de tempo"
+            break
         try:
             status, html = cliente.get(item["url"])
         except RuntimeError as e:
             log.error("Falhou %s: %s", item["url"], e)
+            falhas.append({"url": item["url"], "erro": str(e)[:300]})
             continue
         if status != 200:
             log.warning("HTTP %s em %s", status, item["url"])
+            falhas.append({"url": item["url"], "erro": f"HTTP {status}"})
             continue
         art = parse_artigo(html, item["url"])
         art["data_lista"] = item.get("data_lista", "")
@@ -249,4 +264,4 @@ def coletar(cliente, anos: list[int], todas: bool = False, max_paginas: int | No
         artigos.append(art)
         if n % 50 == 0:
             log.info("  %d/%d artigos", n, len(alvo))
-    return lista, artigos
+    return lista, artigos, falhas, situacao

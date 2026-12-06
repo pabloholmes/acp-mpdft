@@ -100,40 +100,57 @@ def buscar_por_classe(cliente, classes: list[int], desde: str | None = None, ate
     não tem formato uniforme no índice.
     """
     processos, movimentos = [], []
+    vistos: set[str] = set()
     search_after = None
-    total_lidos = 0
+    total_lidos, total_informado, erro = 0, None, ""
     while True:
         corpo = {
             "size": tamanho,
+            "track_total_hits": True,
             "query": {"bool": {"must": [{"terms": {"classe.codigo": classes}}]}},
             "sort": [{"@timestamp": {"order": "asc"}}],
         }
         if search_after:
             corpo["search_after"] = search_after
-        status, js, texto = cliente.post_json(URL, corpo, headers=_cabecalho(), cachear=False)
+        try:
+            status, js, texto = cliente.post_json(URL, corpo, headers=_cabecalho(), cachear=False)
+        except RuntimeError as e:
+            status, js, texto = 0, None, str(e)
         if status != 200 or not js:
-            raise RuntimeError(f"DataJud respondeu HTTP {status}: {texto[:300]}")
+            # não joga fora o que já veio: devolve parcial e registra o erro
+            erro = f"HTTP {status}: {texto[:300]}"
+            log.error("DataJud parou com erro após %d documentos: %s", total_lidos, erro)
+            break
         hits = js.get("hits", {}).get("hits", [])
-        if total_lidos == 0:
+        if total_informado is None:
             tot = js.get("hits", {}).get("total", {})
-            log.info("DataJud: %s processos nas classes %s", tot.get("value", tot), classes)
+            total_informado = tot.get("value") if isinstance(tot, dict) else tot
+            log.info("DataJud: %s documentos (processo × grau) nas classes %s", total_informado, classes)
         if not hits:
             break
         for h in hits:
-            linha, movs = achatar(h.get("_source", {}))
+            fonte = h.get("_source", {})
+            chave = f"{fonte.get('numeroProcesso')}|{fonte.get('grau')}|{h.get('_id')}"
+            if chave in vistos:
+                continue
+            vistos.add(chave)
+            linha, movs = achatar(fonte)
             d = linha["data_ajuizamento"]
             if (desde and d and d < desde) or (ate and d and d > ate):
                 continue
             processos.append(linha)
             movimentos.extend(movs)
         total_lidos += len(hits)
-        log.info("  lidos %d (mantidos %d)", total_lidos, len(processos))
+        log.info("  lidos %d (mantidos no período %d)", total_lidos, len(processos))
         if maximo and total_lidos >= maximo:
             break
         search_after = hits[-1].get("sort")
         if not search_after:
             break
-    return processos, movimentos
+    conferencia = {"total_informado": total_informado, "documentos_lidos": len(vistos),
+                   "no_periodo": len(processos), "erro": erro,
+                   "completo": not erro and not maximo and total_informado == len(vistos)}
+    return processos, movimentos, conferencia
 
 
 def buscar_por_numeros(cliente, numeros: list[str], lote: int = 50):

@@ -35,6 +35,12 @@ on:
         type: boolean
         default: false
 
+# Nunca duas coletas ao mesmo tempo: a segunda espera a primeira terminar
+# (assim o cache de uma não sobrescreve o da outra).
+concurrency:
+  group: coleta-acp
+  cancel-in-progress: false
+
 jobs:
   coleta:
     runs-on: ubuntu-latest
@@ -43,6 +49,11 @@ jobs:
       ACP_CONTATO: "pesquisa academica UnB/IPOL"
       PYTHONUNBUFFERED: "1"
     steps:
+      # Orçamento de tempo: o GitHub encerra o job em 6h. Cada etapa longa usa só o tempo
+      # que sobrar até 5h, para que o cache e os dados sejam sempre salvos no fim.
+      - name: Marcar início
+        run: echo "INICIO=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
@@ -77,7 +88,8 @@ jobs:
         run: |
           EXTRA=""
           if [ "${{ inputs.teste }}" = "true" ]; then EXTRA="$EXTRA --max-paginas 2 --max-artigos 20"; fi
-          python -m acp_mpdft noticias --anos "${{ inputs.anos }}" $EXTRA
+          RESTA=$(( 300 - ( $(date +%s) - INICIO ) / 60 ))
+          python -m acp_mpdft noticias --anos "${{ inputs.anos }}" --limite-minutos "$RESTA" $EXTRA
 
       - name: DataJud (ACPs do TJDFT)
         continue-on-error: true
@@ -92,7 +104,9 @@ jobs:
           EXTRA=""
           if [ "${{ inputs.volumes }}" = "true" ]; then EXTRA="$EXTRA --volumes"; fi
           if [ "${{ inputs.teste }}" = "true" ]; then EXTRA="$EXTRA --maximo 40"; fi
-          python -m acp_mpdft --pausa 0.6 pje --limite-minutos 270 --desde "${{ inputs.desde }}" --ate "${{ inputs.ate }}" $EXTRA
+          RESTA=$(( 300 - ( $(date +%s) - INICIO ) / 60 ))
+          echo "Tempo disponível para o PJe: $RESTA min"
+          python -m acp_mpdft --pausa 0.6 pje --limite-minutos "$RESTA" --desde "${{ inputs.desde }}" --ate "${{ inputs.ate }}" $EXTRA
 
       - name: Cruzamento notícias × DataJud
         if: ${{ inputs.noticias }}
@@ -124,6 +138,13 @@ jobs:
             echo '```'
             python -c "import glob,pandas as pd; [print(f'{len(pd.read_csv(f)):>7} registros  {f}') for f in sorted(glob.glob('dados/*.csv'))]" || true
             echo '```'
+            echo "## Conferência (completo = true significa que nada ficou faltando)"
+            echo '```'
+            for f in dados/conferencia_*.json; do [ -f "$f" ] && { echo "$f"; cat "$f"; echo; }; done
+            echo '```'
+            if grep -l '"completo": false' dados/conferencia_*.json >/dev/null 2>&1; then
+              echo "### ⚠️ COLETA INCOMPLETA: rode o workflow de novo com as mesmas opções. O que já foi baixado está guardado."
+            fi
             echo "## Diagnóstico"
             echo '```'
             cat dados/dados_diagnostico.txt 2>/dev/null | head -40
@@ -137,6 +158,7 @@ jobs:
           name: dados-acp-mpdft
           path: |
             dados/*.csv
+            dados/conferencia_*.json
             dados/dados_diagnostico.txt
             dados/pdfs/
-          retention-days: 30
+          retention-days: 14

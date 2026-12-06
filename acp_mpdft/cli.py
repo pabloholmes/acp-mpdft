@@ -34,31 +34,50 @@ def _anos(texto: str) -> list[int]:
     return anos
 
 
+def _conferencia(pasta: Path, etapa: str, dados: dict) -> None:
+    """Grava um relatório de conferência por etapa (lido pelo resumo do workflow)."""
+    import json
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / f"conferencia_{etapa}.json").write_text(json.dumps(dados, ensure_ascii=False, indent=1),
+                                                     encoding="utf-8")
+
+
 def _salvar(linhas: list[dict], caminho: Path) -> None:
     caminho.parent.mkdir(parents=True, exist_ok=True)
     df = pd.DataFrame(linhas)
-    df.to_csv(caminho, index=False, encoding="utf-8-sig")
+    tmp = caminho.with_suffix(".tmp")
+    df.to_csv(tmp, index=False, encoding="utf-8-sig")
+    tmp.replace(caminho)  # gravação atômica
     log.info("Gravado %s (%d linhas)", caminho, len(df))
 
 
 # ------------------------------------------------------------------ comandos
 def cmd_noticias(args, cli: Cliente) -> None:
-    lista, artigos = noticias.coletar(cli, _anos(args.anos), todas=args.todas,
-                                      max_paginas=args.max_paginas, max_artigos=args.max_artigos)
+    lista, artigos, falhas, situacao = noticias.coletar(
+        cli, _anos(args.anos), todas=args.todas, max_paginas=args.max_paginas,
+        max_artigos=args.max_artigos, limite_minutos=args.limite_minutos)
     _salvar(lista, args.saida / "noticias_lista.csv")
     _salvar(artigos, args.saida / "noticias_artigos.csv")
+    _salvar(falhas, args.saida / "noticias_falhas.csv")
     acp = [a for a in artigos if a["menciona_acp"]]
     _salvar(acp, args.saida / "noticias_acp.csv")
-    print(f"{len(lista)} notícias listadas, {len(artigos)} lidas, {len(acp)} mencionam ACP.")
+    conf = {"listadas": len(lista), "lidas": len(artigos), "falhas": len(falhas),
+            "mencionam_acp": len(acp), "situacao": situacao,
+            "completo": situacao == "completo" and not falhas}
+    _conferencia(args.saida, "noticias", conf)
+    print(f"Conferência notícias: {conf}")
 
 
 def cmd_datajud(args, cli: Cliente) -> None:
-    procs, movs = datajud.buscar_por_classe(cli, args.classes, desde=args.desde, ate=args.ate,
-                                            maximo=args.maximo)
+    procs, movs, conf = datajud.buscar_por_classe(cli, args.classes, desde=args.desde, ate=args.ate,
+                                                  maximo=args.maximo)
     _salvar(procs, args.saida / "datajud_acps_tjdft.csv")
     if not args.sem_movimentos:
         _salvar(movs, args.saida / "datajud_acps_tjdft_movimentos.csv")
-    print(f"{len(procs)} registros (processo × grau) gravados.")
+    _conferencia(args.saida, "datajud", conf)
+    print(f"{len(procs)} registros (processo × grau) no período. Conferência: {conf}")
+    if conf["erro"]:
+        sys.exit(1)
 
 
 def cmd_jurisprudencia(args, cli: Cliente) -> None:
@@ -157,17 +176,29 @@ def cmd_pje(args, cli: Cliente) -> None:
     if not numeros:
         sys.exit("Nenhum número de processo. Rode antes 'datajud' (e/ou 'noticias') ou use --numeros ARQ.")
     log.info("Consultando %d processos no PJe", len(numeros))
-    procs, docs, textos, completo = pje.coletar(
+    def gravar(procs, docs, textos, falhas):
+        _salvar(procs, args.saida / "pje_processos.csv")
+        _salvar(docs, args.saida / "pje_documentos.csv")
+        _salvar(textos, args.saida / "pje_textos.csv")
+        _salvar(falhas, args.saida / "pje_falhas.csv")
+
+    procs, docs, textos, falhas, situacao = pje.coletar(
         cli, numeros, pasta_pdf=(args.saida / "pdfs") if args.volumes else None,
-        so_mpdft=not args.todos, max_processos=args.maximo, limite_minutos=args.limite_minutos)
-    _salvar(procs, args.saida / "pje_processos.csv")
-    _salvar(docs, args.saida / "pje_documentos.csv")
-    _salvar(textos, args.saida / "pje_textos.csv")
+        so_mpdft=not args.todos, max_processos=args.maximo, limite_minutos=args.limite_minutos,
+        checkpoint=gravar)
+    gravar(procs, docs, textos, falhas)
     n_mp = sum(1 for p in procs if p.get("autor_mpdft"))
-    print(f"{len(procs)} de {len(numeros)} processos consultados; {n_mp} com o MPDFT no polo ativo; "
-          f"{len(textos)} textos de decisões/sentenças.")
-    if not completo:
-        print("COLETA INCOMPLETA (limite de tempo). Rode o workflow de novo com as mesmas datas para continuar.")
+    alvo = min(len(numeros), args.maximo or len(numeros))
+    conf = {"numeros_a_consultar": alvo, "consultados_ok": len(procs), "falhas": len(falhas),
+            "nao_encontrados_no_pje": sum(1 for p in procs if p.get("encontrado_pje") is False),
+            "com_mpdft_no_polo_ativo": n_mp, "textos": len(textos),
+            "textos_vazios": sum(1 for t in textos if not t["texto"]), "situacao": situacao,
+            "completo": situacao == "completo" and not falhas and len(procs) == alvo}
+    _conferencia(args.saida, "pje", conf)
+    print(f"Conferência PJe: {conf}")
+    if not conf["completo"]:
+        print("COLETA INCOMPLETA: rode o workflow de novo com as mesmas datas. O que já foi baixado "
+              "fica guardado; ele só tenta o que falta e as falhas.")
 
 
 def cmd_sonda(args, cli: Cliente) -> None:
@@ -192,6 +223,7 @@ def montar_parser() -> argparse.ArgumentParser:
                    help="baixa todas as notícias, não só as que passam no pré-filtro de título")
     s.add_argument("--max-paginas", type=int, help="limite de páginas por ano (para testes)")
     s.add_argument("--max-artigos", type=int, help="limite de artigos baixados (para testes)")
+    s.add_argument("--limite-minutos", type=float, help="para antes desse tempo e grava o que já coletou")
     s.set_defaults(func=cmd_noticias)
 
     s = sub.add_parser("datajud", help="ACPs do TJDFT no DataJud")
