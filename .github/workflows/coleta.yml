@@ -58,7 +58,7 @@ jobs:
 
       # Guarda o cache de páginas baixadas: se a execução cair, a próxima retoma de onde parou.
       - name: Restaurar cache de páginas
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: dados/cache
           key: cache-paginas-${{ github.run_id }}
@@ -92,7 +92,7 @@ jobs:
           EXTRA=""
           if [ "${{ inputs.volumes }}" = "true" ]; then EXTRA="$EXTRA --volumes"; fi
           if [ "${{ inputs.teste }}" = "true" ]; then EXTRA="$EXTRA --maximo 40"; fi
-          python -m acp_mpdft --pausa 0.6 pje --desde "${{ inputs.desde }}" --ate "${{ inputs.ate }}" $EXTRA
+          python -m acp_mpdft --pausa 0.6 pje --limite-minutos 270 --desde "${{ inputs.desde }}" --ate "${{ inputs.ate }}" $EXTRA
 
       - name: Cruzamento notícias × DataJud
         if: ${{ inputs.noticias }}
@@ -106,6 +106,14 @@ jobs:
           EXTRA=""
           if [ "${{ inputs.teste }}" = "true" ]; then EXTRA="--maximo 200"; fi
           python -m acp_mpdft jurisprudencia $EXTRA
+
+      # Salva o cache mesmo se alguma etapa falhar, para a próxima execução retomar.
+      - name: Salvar cache de páginas
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: dados/cache
+          key: cache-paginas-${{ github.run_id }}
 
       - name: Resumo
         if: always()

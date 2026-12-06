@@ -129,15 +129,25 @@ def _data_doc(desc: str) -> str:
 
 
 def coletar(cliente, numeros: list[str], pasta_pdf: Path | None = None, so_mpdft: bool = True,
-            n_decisoes: int = 3, max_processos: int | None = None):
+            n_decisoes: int = 3, max_processos: int | None = None, limite_minutos: float | None = None):
     """Para cada número: partes (identifica o MPDFT como autor), dados, documentos e textos.
 
-    Devolve (processos, documentos, textos).
+    Com limite_minutos, para antes do prazo e devolve o que já coletou; como as respostas
+    ficam em cache, a próxima execução passa rápido pelo que já foi baixado e continua.
+    Devolve (processos, documentos, textos, completo).
     """
+    import time
+    fim = time.monotonic() + limite_minutos * 60 if limite_minutos else None
     pje = PJe(cliente)
     processos, documentos, textos = [], [], []
+    completo = True
     for i, numero in enumerate(numeros, 1):
         if max_processos and i > max_processos:
+            break
+        if fim and time.monotonic() > fim:
+            log.warning("Limite de tempo atingido: %d de %d processos. Rode de novo para continuar.",
+                        i - 1, len(numeros))
+            completo = False
             break
         item = pje.por_numero(numero)
         if not item:
@@ -198,4 +208,4 @@ def coletar(cliente, numeros: list[str], pasta_pdf: Path | None = None, so_mpdft
         if i % 25 == 0:
             n_mp = sum(1 for p in processos if p.get("autor_mpdft"))
             log.info("PJe: %d/%d processos lidos, %d do MPDFT", i, len(numeros), n_mp)
-    return processos, documentos, textos
+    return processos, documentos, textos, completo

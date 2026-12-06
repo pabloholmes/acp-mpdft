@@ -157,13 +157,17 @@ def cmd_pje(args, cli: Cliente) -> None:
     if not numeros:
         sys.exit("Nenhum número de processo. Rode antes 'datajud' (e/ou 'noticias') ou use --numeros ARQ.")
     log.info("Consultando %d processos no PJe", len(numeros))
-    procs, docs, textos = pje.coletar(cli, numeros, pasta_pdf=(args.saida / "pdfs") if args.volumes else None,
-                                      so_mpdft=not args.todos, max_processos=args.maximo)
+    procs, docs, textos, completo = pje.coletar(
+        cli, numeros, pasta_pdf=(args.saida / "pdfs") if args.volumes else None,
+        so_mpdft=not args.todos, max_processos=args.maximo, limite_minutos=args.limite_minutos)
     _salvar(procs, args.saida / "pje_processos.csv")
     _salvar(docs, args.saida / "pje_documentos.csv")
     _salvar(textos, args.saida / "pje_textos.csv")
     n_mp = sum(1 for p in procs if p.get("autor_mpdft"))
-    print(f"{len(procs)} processos consultados; {n_mp} com o MPDFT no polo ativo; {len(textos)} textos de decisões/sentenças.")
+    print(f"{len(procs)} de {len(numeros)} processos consultados; {n_mp} com o MPDFT no polo ativo; "
+          f"{len(textos)} textos de decisões/sentenças.")
+    if not completo:
+        print("COLETA INCOMPLETA (limite de tempo). Rode o workflow de novo com as mesmas datas para continuar.")
 
 
 def cmd_sonda(args, cli: Cliente) -> None:
@@ -222,6 +226,7 @@ def montar_parser() -> argparse.ArgumentParser:
     s.add_argument("--volumes", action="store_true",
                    help="baixa o PDF do volume 1 dos processos físicos migrados (contém a inicial)")
     s.add_argument("--maximo", type=int, help="limite de processos (para testes)")
+    s.add_argument("--limite-minutos", type=float, help="para antes desse tempo e grava o que já coletou")
     s.set_defaults(func=cmd_pje)
 
     s = sub.add_parser("sonda", help="verifica o que cada fonte responde (PJe, MPDFT, DataJud...)")

@@ -51,7 +51,8 @@ class FakeCliente:
 
 
 def test_coletar():
-    procs, docs, textos = pje.coletar(FakeCliente(), ["07336468720208070001", "0000001-00.2019.8.07.0001"])
+    procs, docs, textos, completo = pje.coletar(FakeCliente(), ["07336468720208070001", "0000001-00.2019.8.07.0001"])
+    assert completo
     mp, dp = procs
     assert mp["autor_mpdft"] and mp["arquivado"]
     assert mp["data_distribuicao"] == "2020-10-13" and mp["orgao_julgador"] == "6ª Vara Cível de Brasília"
