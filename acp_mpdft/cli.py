@@ -1,0 +1,187 @@
+"""Linha de comando: python -m acp_mpdft <comando> [opções]
+
+Comandos
+  noticias        coleta notícias do MPDFT e marca as que tratam de ACP
+  datajud         baixa metadados das ACPs do TJDFT no DataJud (CNJ)
+  jurisprudencia  baixa acórdãos da API de jurisprudência do TJDFT
+  cruzar          liga os números de processo das notícias ao DataJud
+  diagnostico     testa os parsers em uma página real e mostra o que extraiu
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+from . import datajud, jurisdf, noticias
+from .http import Cliente
+
+log = logging.getLogger("acp_mpdft")
+
+
+def _anos(texto: str) -> list[int]:
+    anos: list[int] = []
+    for parte in texto.split(","):
+        parte = parte.strip()
+        if "-" in parte:
+            a, b = (int(x) for x in parte.split("-"))
+            anos.extend(range(a, b + 1))
+        elif parte:
+            anos.append(int(parte))
+    return anos
+
+
+def _salvar(linhas: list[dict], caminho: Path) -> None:
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    df = pd.DataFrame(linhas)
+    df.to_csv(caminho, index=False, encoding="utf-8-sig")
+    log.info("Gravado %s (%d linhas)", caminho, len(df))
+
+
+# ------------------------------------------------------------------ comandos
+def cmd_noticias(args, cli: Cliente) -> None:
+    lista, artigos = noticias.coletar(cli, _anos(args.anos), todas=args.todas,
+                                      max_paginas=args.max_paginas, max_artigos=args.max_artigos)
+    _salvar(lista, args.saida / "noticias_lista.csv")
+    _salvar(artigos, args.saida / "noticias_artigos.csv")
+    acp = [a for a in artigos if a["menciona_acp"]]
+    _salvar(acp, args.saida / "noticias_acp.csv")
+    print(f"{len(lista)} notícias listadas, {len(artigos)} lidas, {len(acp)} mencionam ACP.")
+
+
+def cmd_datajud(args, cli: Cliente) -> None:
+    procs, movs = datajud.buscar_por_classe(cli, args.classes, desde=args.desde, ate=args.ate,
+                                            maximo=args.maximo)
+    _salvar(procs, args.saida / "datajud_acps_tjdft.csv")
+    if not args.sem_movimentos:
+        _salvar(movs, args.saida / "datajud_acps_tjdft_movimentos.csv")
+    print(f"{len(procs)} registros (processo × grau) gravados.")
+
+
+def cmd_jurisprudencia(args, cli: Cliente) -> None:
+    filtros = []
+    for f in args.filtro or []:
+        campo, _, valor = f.partition("=")
+        filtros.append((campo.strip(), valor.strip()))
+    regs, total = jurisdf.pesquisar(cli, args.consulta, filtros, tamanho=args.tamanho,
+                                    maximo=args.maximo)
+    _salvar(regs, args.saida / args.arquivo)
+    print(f"{len(regs)} de {total} acórdãos gravados.")
+
+
+def cmd_cruzar(args, cli: Cliente) -> None:
+    arq = args.saida / "noticias_artigos.csv"
+    if not arq.exists():
+        sys.exit(f"Não achei {arq}. Rode antes: python -m acp_mpdft noticias ...")
+    art = pd.read_csv(arq, dtype=str).fillna("")
+    if not args.todas_noticias:
+        art = art[art["menciona_acp"].str.lower() == "true"]
+    pares = []
+    for _, r in art.iterrows():
+        for n in filter(None, (x.strip() for x in r["numeros_cnj_tjdft"].split("|"))):
+            pares.append({"numero_processo": n, "noticia_id": r["id"], "noticia_url": r["url"],
+                          "noticia_titulo": r["titulo"], "noticia_data": r["data_publicacao"],
+                          "siglas_orgao": r["siglas_orgao"], "promotorias": r["promotorias"],
+                          "acp_e_ajuizamento": r["acp_e_ajuizamento"]})
+    if not pares:
+        print("Nenhum número CNJ do TJDFT nas notícias selecionadas.")
+        return
+    numeros = sorted({p["numero_processo"] for p in pares})
+    procs, movs = datajud.buscar_por_numeros(cli, numeros)
+    df_n = pd.DataFrame(pares)
+    df_p = pd.DataFrame(procs) if procs else pd.DataFrame(columns=["numero_processo"])
+    junto = df_n.merge(df_p, on="numero_processo", how="left")
+    junto["classe_eh_acp"] = junto["classe_codigo"].isin(list(datajud.CLASSES)) if "classe_codigo" in junto else False
+    _salvar(junto.to_dict("records"), args.saida / "acps_mpdft_cruzadas.csv")
+    if movs:
+        _salvar(movs, args.saida / "acps_mpdft_movimentos.csv")
+    achados = junto["classe_codigo"].notna().sum() if "classe_codigo" in junto else 0
+    print(f"{len(numeros)} números citados; {achados} linhas encontradas no DataJud.")
+
+
+def cmd_diagnostico(args, cli: Cliente) -> None:
+    url = noticias.url_arquivo(args.ano)
+    status, html = cli.get(url, cachear=False)
+    print(f"Arquivo {args.ano}: HTTP {status}, {len(html)} caracteres")
+    itens = noticias.parse_listagem(html, url)
+    print(f"  {len(itens)} itens reconhecidos. Primeiros:")
+    for i in itens[:5]:
+        print(f"   - {i['data_lista']} | {i['titulo'][:80]} | {i['url']}")
+    print(f"  próxima página: {noticias.proxima_pagina(html, url, 0)}")
+    if itens:
+        alvo = args.url or itens[0]["url"]
+        status, html = cli.get(alvo, cachear=False)
+        art = noticias.parse_artigo(html, alvo)
+        print(f"\nArtigo: HTTP {status} {alvo}")
+        for k in ("titulo", "subtitulo", "data_publicacao", "tags", "numeros_cnj", "siglas_orgao",
+                  "promotorias", "menciona_acp", "n_caracteres"):
+            print(f"  {k}: {str(art[k])[:150]}")
+        print(f"  início do texto: {art['texto'][:300]!r}")
+    if args.salvar_html:
+        Path("diagnostico_arquivo.html").write_text(html, encoding="utf-8")
+        print("HTML gravado em diagnostico_arquivo.html")
+
+
+# ------------------------------------------------------------------- parser
+def montar_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="acp_mpdft", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--saida", type=Path, default=Path("dados"), help="pasta de saída (padrão: dados)")
+    p.add_argument("--pausa", type=float, default=1.0, help="segundos entre requisições (padrão: 1)")
+    p.add_argument("--sem-cache", action="store_true", help="ignora o cache em dados/cache")
+    p.add_argument("-v", "--verboso", action="store_true")
+    sub = p.add_subparsers(dest="comando", required=True)
+
+    s = sub.add_parser("noticias", help="coleta notícias do MPDFT")
+    s.add_argument("--anos", default="2020-2026", help="ex.: 2020-2026 ou 2019,2021")
+    s.add_argument("--todas", action="store_true",
+                   help="baixa todas as notícias, não só as que passam no pré-filtro de título")
+    s.add_argument("--max-paginas", type=int, help="limite de páginas por ano (para testes)")
+    s.add_argument("--max-artigos", type=int, help="limite de artigos baixados (para testes)")
+    s.set_defaults(func=cmd_noticias)
+
+    s = sub.add_parser("datajud", help="ACPs do TJDFT no DataJud")
+    s.add_argument("--classes", type=int, nargs="+", default=[65],
+                   help="códigos TPU (65 = ACP cível; 64 = improbidade). Padrão: 65")
+    s.add_argument("--desde", help="data mínima de ajuizamento, AAAA-MM-DD")
+    s.add_argument("--ate", help="data máxima de ajuizamento, AAAA-MM-DD")
+    s.add_argument("--maximo", type=int, help="limite de documentos lidos (para testes)")
+    s.add_argument("--sem-movimentos", action="store_true", help="não grava a tabela de movimentos")
+    s.set_defaults(func=cmd_datajud)
+
+    s = sub.add_parser("jurisprudencia", help="acórdãos do TJDFT (JurisDF)")
+    s.add_argument("--consulta", default='"ação civil pública" "Ministério Público"',
+                   help="termos de busca (sintaxe do JurisDF)")
+    s.add_argument("--filtro", action="append", metavar="CAMPO=VALOR",
+                   help="ex.: --filtro dataPublicacao=2025-01-01 (pode repetir)")
+    s.add_argument("--tamanho", type=int, default=40, help="registros por página")
+    s.add_argument("--maximo", type=int, help="limite de registros")
+    s.add_argument("--arquivo", default="jurisprudencia_tjdft.csv")
+    s.set_defaults(func=cmd_jurisprudencia)
+
+    s = sub.add_parser("cruzar", help="liga notícias ao DataJud pelo número do processo")
+    s.add_argument("--todas-noticias", action="store_true",
+                   help="usa números de todas as notícias, não só das que mencionam ACP")
+    s.set_defaults(func=cmd_cruzar)
+
+    s = sub.add_parser("diagnostico", help="testa os parsers numa página real")
+    s.add_argument("--ano", type=int, default=2025)
+    s.add_argument("--url", help="URL de uma notícia específica")
+    s.add_argument("--salvar-html", action="store_true")
+    s.set_defaults(func=cmd_diagnostico)
+    return p
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = montar_parser().parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if args.verboso else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
+    cli = Cliente(cache_dir=args.saida / "cache", pausa=args.pausa, usar_cache=not args.sem_cache)
+    args.func(args, cli)
+
+
+if __name__ == "__main__":
+    main()

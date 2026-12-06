@@ -1,0 +1,6 @@
+dados/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+diagnostico_arquivo.html
