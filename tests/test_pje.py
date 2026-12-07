@@ -137,3 +137,19 @@ def test_cumprimento_de_sentenca_do_mp_entra():
         "pageInfo": {"last": 1}}}
     procs, docs, *_ = pje.coletar(FakeCliente(extra=extra), ["0000003-00.2018.8.07.0018"])
     assert procs[0]["classe_alvo"] and procs[0]["fase_cumprimento"] and docs
+
+
+def test_erro_500_so_nos_dados_cadastrais_nao_derruba_o_processo():
+    cli = FakeCliente(quebrados={f"processos/{PID}/dados"})
+    procs, docs, textos, falhas, _ = pje.coletar(cli, ["0733646-87.2020.8.07.0001"])
+    assert not falhas and procs[0]["dados_indisponiveis"] and docs and textos
+
+
+def test_erro_de_bloqueio_nos_dados_continua_sendo_falha():
+    class Bloqueia(FakeCliente):
+        def get(self, url, **kw):
+            if url.endswith(f"processos/{PID}/dados"):
+                return 403, "bloqueado"
+            return super().get(url, **kw)
+    _, _, _, falhas, _ = pje.coletar(Bloqueia(), ["0733646-87.2020.8.07.0001"])
+    assert falhas

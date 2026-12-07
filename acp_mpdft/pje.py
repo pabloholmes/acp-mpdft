@@ -60,6 +60,10 @@ CUMPRIMENTO_RE = re.compile(r"CUMPRIMENTO\s+DE\s+SENTEN", re.I)
 class ErroFonte(Exception):
     """A fonte não devolveu uma resposta válida (rede, bloqueio, erro do servidor, JSON inválido)."""
 
+    def __init__(self, msg: str, status: int | None = None):
+        super().__init__(msg)
+        self.status = status
+
 
 class PJe:
     def __init__(self, cliente):
@@ -69,8 +73,9 @@ class PJe:
         url = API + caminho
         try:
             status, texto = self.c.get(url)
-        except RuntimeError as e:  # rede: o Cliente já tentou de novo várias vezes
-            raise ErroFonte(f"rede: {e}") from e
+        except RuntimeError as e:  # rede ou 5xx: o Cliente já tentou de novo várias vezes
+            st = 500 if "HTTP 5" in str(e) else None
+            raise ErroFonte(f"rede: {e}", status=st) from e
         try:
             j = json.loads(texto) if status == 200 else None
         except ValueError:
@@ -78,7 +83,7 @@ class PJe:
         if not isinstance(j, dict) or j.get("status") not in (None, "ok"):
             if hasattr(self.c, "invalidar"):
                 self.c.invalidar("GET", url)
-            raise ErroFonte(f"HTTP {status} em {caminho[:90]}: {texto[:120]!r}")
+            raise ErroFonte(f"HTTP {status} em {caminho[:90]}: {texto[:120]!r}", status=status)
         return j
 
     def _paginas(self, caminho: str, max_paginas: int = 60) -> list[dict]:
@@ -182,7 +187,17 @@ def _um_processo(pje: PJe, numero: str, pasta_pdf: Path | None, so_mpdft: bool, 
     if so_mpdft and not (autor_mpdft and linha["classe_alvo"]):
         return linha, [], []
 
-    d = pje.dados(pid)
+    # Os dados cadastrais (vara, assunto, distribuição) são o único endpoint que já deu erro 500
+    # persistente no tribunal. Nesse caso o processo entra com o resto e fica marcado; erros de
+    # rede/bloqueio continuam derrubando o processo (vale tentar de novo).
+    try:
+        d = pje.dados(pid)
+        linha["dados_indisponiveis"] = False
+    except ErroFonte as e:
+        if e.status is None or e.status < 500:
+            raise
+        log.warning("Dados cadastrais indisponíveis (erro do servidor) em %s", num)
+        d, linha["dados_indisponiveis"] = {}, True
     passivo = pje.polo(pid, "poloPassivo")
     outros = pje.polo(pid, "outrosInteressados")
     docs = pje.documentos(pid)
