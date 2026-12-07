@@ -187,16 +187,18 @@ def _um_processo(pje: PJe, numero: str, pasta_pdf: Path | None, so_mpdft: bool, 
     if so_mpdft and not (autor_mpdft and linha["classe_alvo"]):
         return linha, [], []
 
-    # Os dados cadastrais (vara, assunto, distribuição) são o único endpoint que já deu erro 500
-    # persistente no tribunal. Nesse caso o processo entra com o resto e fica marcado; erros de
-    # rede/bloqueio continuam derrubando o processo (vale tentar de novo).
+    # Os dados cadastrais (vara, assunto, distribuição) são o único endpoint que já falhou de forma
+    # persistente num processo isolado (HTTP 500 e, depois, 403 do firewall do tribunal) enquanto
+    # todo o resto respondia. Nesse caso o processo entra com o resto e fica marcado. Erro de rede
+    # (sem código HTTP) continua derrubando o processo; bloqueio geral também, porque aí a primeira
+    # consulta (por número) já falha.
     try:
         d = pje.dados(pid)
         linha["dados_indisponiveis"] = False
     except ErroFonte as e:
-        if e.status is None or e.status < 500:
+        if e.status is None:
             raise
-        log.warning("Dados cadastrais indisponíveis (erro do servidor) em %s", num)
+        log.warning("Dados cadastrais indisponíveis (HTTP %s) em %s", e.status, num)
         d, linha["dados_indisponiveis"] = {}, True
     passivo = pje.polo(pid, "poloPassivo")
     outros = pje.polo(pid, "outrosInteressados")

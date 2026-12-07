@@ -91,8 +91,10 @@ def test_falha_no_meio_nao_gera_linha_pela_metade():
 def test_resposta_invalida_sai_do_cache():
     extra = {f"processos/{PID}/dados": {"status": "erro", "messages": ["indisponível"]}}
     cli = FakeCliente(extra=extra)
-    _, _, _, falhas, _ = pje.coletar(cli, ["0733646-87.2020.8.07.0001"])
-    assert falhas and any("/dados" in u for u in cli.invalidados)
+    procs, _, _, falhas, _ = pje.coletar(cli, ["0733646-87.2020.8.07.0001"])
+    # sai do cache (será tentada de novo na próxima execução) e o processo entra marcado
+    assert any("/dados" in u for u in cli.invalidados)
+    assert not falhas and procs[0]["dados_indisponiveis"]
 
 
 def test_para_quando_a_fonte_recusa_tudo():
@@ -145,11 +147,27 @@ def test_erro_500_so_nos_dados_cadastrais_nao_derruba_o_processo():
     assert not falhas and procs[0]["dados_indisponiveis"] and docs and textos
 
 
-def test_erro_de_bloqueio_nos_dados_continua_sendo_falha():
-    class Bloqueia(FakeCliente):
+def test_403_isolado_nos_dados_nao_derruba_mas_bloqueio_geral_sim():
+    class SoDados(FakeCliente):
         def get(self, url, **kw):
             if url.endswith(f"processos/{PID}/dados"):
-                return 403, "bloqueado"
+                return 403, "<html>firewall</html>"
             return super().get(url, **kw)
-    _, _, _, falhas, _ = pje.coletar(Bloqueia(), ["0733646-87.2020.8.07.0001"])
+    procs, _, _, falhas, _ = pje.coletar(SoDados(), ["0733646-87.2020.8.07.0001"])
+    assert not falhas and procs[0]["dados_indisponiveis"]
+
+    class Tudo(FakeCliente):
+        def get(self, url, **kw):
+            return 403, "<html>firewall</html>"
+    procs, _, _, falhas, _ = pje.coletar(Tudo(), ["0733646-87.2020.8.07.0001"])
+    assert falhas and not procs
+
+
+def test_erro_de_rede_nos_dados_continua_sendo_falha():
+    class Rede(FakeCliente):
+        def get(self, url, **kw):
+            if url.endswith(f"processos/{PID}/dados"):
+                raise RuntimeError("Desisti: ConnectionError")
+            return super().get(url, **kw)
+    _, _, _, falhas, _ = pje.coletar(Rede(), ["0733646-87.2020.8.07.0001"])
     assert falhas

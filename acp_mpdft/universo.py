@@ -105,3 +105,30 @@ def montar(por_fonte: dict[str, list[str]], ano_ini: int, ano_fim: int) -> list[
     for r in linhas:
         r["n_fontes"] = sum(r[f"fonte_{f}"] for f in FONTES)
     return linhas
+
+
+def acumular(novas: list[dict], caminho) -> list[dict]:
+    """Junta com a lista acumulada das execuções anteriores: um número que entrou não sai mais.
+
+    Necessário porque o DataJud não é estável (385 registros num dia, 254 no seguinte).
+    As marcas de fonte são somadas (OU lógico). Grava o acumulado de volta em `caminho`.
+    """
+    from pathlib import Path
+    caminho = Path(caminho)
+    tabela = {r["numero_processo"]: dict(r) for r in novas}
+    if caminho.exists():
+        antigo = pd.read_csv(caminho, dtype=str).fillna("")
+        for r in antigo.to_dict("records"):
+            n = r["numero_processo"]
+            atual = tabela.setdefault(n, {"numero_processo": n, "ano_numero": n[11:15],
+                                          **{f"fonte_{f}": False for f in FONTES}})
+            for f in FONTES:
+                atual[f"fonte_{f}"] = bool(atual.get(f"fonte_{f}")) or str(r.get(f"fonte_{f}")) == "True"
+    linhas = sorted(tabela.values(), key=lambda r: r["numero_processo"])
+    for r in linhas:
+        r["n_fontes"] = sum(bool(r[f"fonte_{f}"]) for f in FONTES)
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    tmp = caminho.with_suffix(".tmp")
+    pd.DataFrame(linhas).to_csv(tmp, index=False)
+    tmp.replace(caminho)
+    return linhas

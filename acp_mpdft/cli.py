@@ -163,11 +163,15 @@ def cmd_universo(args, cli: Cliente) -> None:
     if not args.sem_jurisdf:
         fontes["jurisdf"], f = universo.de_jurisdf(cli, args.consulta_jurisdf, args.maximo_jurisdf)
         falhas += f
-    linhas = universo.montar(fontes, a0, a1)
+    novas = universo.montar(fontes, a0, a1)
+    # acumulado fica na pasta do cache, que o workflow guarda entre execuções
+    linhas = universo.acumular(novas, args.saida / "cache" / "universo_acumulado.csv")
+    linhas = [r for r in linhas if args.desde[:4] <= r["numero_processo"][11:15] <= args.ate[:4]]
     _salvar(linhas, args.saida / "universo_numeros.csv")
     _salvar(falhas, args.saida / "universo_falhas.csv")
     por_fonte = {f: sum(1 for r in linhas if r[f"fonte_{f}"]) for f in universo.FONTES}
-    conf = {"numeros_unicos": len(linhas), "por_fonte": por_fonte, "falhas": len(falhas),
+    conf = {"numeros_unicos": len(linhas), "novos_nesta_execucao": len(novas), "por_fonte": por_fonte,
+            "falhas": len(falhas),
             "completo": not falhas,
             "aviso": "universo provisório: viés para ativos, recorridos e noticiados"}
     _conferencia(args.saida, "universo", conf)
