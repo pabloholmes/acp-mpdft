@@ -238,7 +238,9 @@ def cmd_pje(args, cli: Cliente) -> None:
     conf = {"numeros_a_consultar": alvo, "consultados_ok": len(procs), "falhas": len(falhas),
             "nao_encontrados_no_pje": sum(1 for p in procs if p.get("encontrado_pje") is False),
             "com_mpdft_no_polo_ativo": n_mp, "textos": len(textos),
-            "textos_vazios": sum(1 for t in textos if not t["texto"]), "situacao": situacao,
+            "textos_vazios": sum(1 for t in textos if not t["texto"]),
+            "processos_parciais": sum(1 for p in procs if p.get("consultas_faltantes")),
+            "situacao": situacao,
             "completo": situacao == "completo" and not falhas and len(procs) == alvo}
     _conferencia(args.saida, "pje", conf)
     print(f"Conferência PJe: {conf}")

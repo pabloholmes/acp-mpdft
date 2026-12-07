@@ -77,15 +77,14 @@ def test_coletar():
     assert "procedente" in tipos["sentenca"]["texto"]
 
 
-def test_falha_no_meio_nao_gera_linha_pela_metade():
-    """Se a 2ª página de documentos falha, o processo inteiro vai para falhas (nada parcial)."""
+def test_falha_do_servidor_no_meio_dos_documentos_marca_o_processo():
+    """Erro do servidor na 2ª página de documentos: processo entra marcado, sem lista pela metade."""
     cli = FakeCliente(quebrados={f"processos/{PID}/documentos?page=1"})
     procs, docs, textos, falhas, situacao = pje.coletar(
         cli, ["0733646-87.2020.8.07.0001", "0000001-00.2019.8.07.0001"])
-    assert [p["numero_processo"] for p in procs] == ["0000001-00.2019.8.07.0001"]
-    assert not docs and not textos
-    assert falhas[0]["numero_processo"] == "0733646-87.2020.8.07.0001"
-    assert situacao == "completo"          # seguiu para o próximo processo
+    assert not falhas and len(procs) == 2
+    assert procs[0]["consultas_faltantes"] == "documentos" and not docs and not textos
+    assert situacao == "completo"
 
 
 def test_resposta_invalida_sai_do_cache():
@@ -171,3 +170,12 @@ def test_erro_de_rede_nos_dados_continua_sendo_falha():
             return super().get(url, **kw)
     _, _, _, falhas, _ = pje.coletar(Rede(), ["0733646-87.2020.8.07.0001"])
     assert falhas
+
+
+def test_falha_do_servidor_em_consulta_secundaria_gera_processo_parcial():
+    cli = FakeCliente(quebrados={f"processos/{PID}/poloPassivo?page=0", "documentos/s1"})
+    procs, docs, textos, falhas, _ = pje.coletar(cli, ["0733646-87.2020.8.07.0001"])
+    p = procs[0]
+    assert not falhas and p["consultas_faltantes"] == "polo_passivo | texto"
+    assert p["polo_passivo"] == "" and docs
+    assert any(t["texto"] for t in textos) and any(not t["texto"] for t in textos)

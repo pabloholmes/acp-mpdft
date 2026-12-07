@@ -156,6 +156,19 @@ def _data_doc(desc: str) -> str:
     return f"{m.group(3)}-{m.group(2)}-{m.group(1)}" if m else ""
 
 
+def _opcional(func, faltou: list[str], rotulo: str, padrao):
+    """Consulta secundária: erro HTTP do servidor (500/503/403 isolado) não derruba o processo,
+    só registra o que faltou. Erro de rede (sem código HTTP) continua sendo falha do processo."""
+    try:
+        return func()
+    except ErroFonte as e:
+        if e.status is None:
+            raise
+        log.warning("Consulta secundária '%s' indisponível (HTTP %s)", rotulo, e.status)
+        faltou.append(rotulo)
+        return padrao
+
+
 def _um_processo(pje: PJe, numero: str, pasta_pdf: Path | None, so_mpdft: bool, n_decisoes: int):
     """Consulta tudo de um processo. Ou devolve tudo, ou levanta ErroFonte (nada pela metade)."""
     item = pje.por_numero(numero)
@@ -192,17 +205,12 @@ def _um_processo(pje: PJe, numero: str, pasta_pdf: Path | None, so_mpdft: bool, 
     # todo o resto respondia. Nesse caso o processo entra com o resto e fica marcado. Erro de rede
     # (sem código HTTP) continua derrubando o processo; bloqueio geral também, porque aí a primeira
     # consulta (por número) já falha.
-    try:
-        d = pje.dados(pid)
-        linha["dados_indisponiveis"] = False
-    except ErroFonte as e:
-        if e.status is None:
-            raise
-        log.warning("Dados cadastrais indisponíveis (HTTP %s) em %s", e.status, num)
-        d, linha["dados_indisponiveis"] = {}, True
-    passivo = pje.polo(pid, "poloPassivo")
-    outros = pje.polo(pid, "outrosInteressados")
-    docs = pje.documentos(pid)
+    faltou: list[str] = []
+    d = _opcional(lambda: pje.dados(pid), faltou, "dados", {})
+    passivo = _opcional(lambda: pje.polo(pid, "poloPassivo"), faltou, "polo_passivo", [])
+    outros = _opcional(lambda: pje.polo(pid, "outrosInteressados"), faltou, "outros_interessados", [])
+    docs = _opcional(lambda: pje.documentos(pid), faltou, "documentos", [])
+    linha["dados_indisponiveis"] = "dados" in faltou
     linha.update({
         "data_distribuicao": (d.get("dataDistribuicao") or "")[:10],
         "classe_completa": d.get("classeJudicial"), "assunto": d.get("assunto"),
@@ -225,8 +233,9 @@ def _um_processo(pje: PJe, numero: str, pasta_pdf: Path | None, so_mpdft: bool, 
         textos.append({"numero_processo": linha["numero_processo"], "id_documento": x["id"],
                        "tipo": _tipo_doc(x.get("descricao")), "data": _data_doc(x.get("descricao")),
                        "ordem": "primeiras_decisoes" if x in decisoes else "sentenca",
-                       "texto": pje.texto_documento(x["id"])})
+                       "texto": _opcional(lambda: pje.texto_documento(x["id"]), faltou, "texto", "")})
     linha["n_textos"] = len(textos)
+    linha["consultas_faltantes"] = " | ".join(dict.fromkeys(faltou))  # vazio = processo completo
     if pasta_pdf is not None:
         vol1 = [x for x in docs if x.get("binario") and re.search(r"\b1_VOLUME\b", x.get("descricao") or "")]
         for x in vol1[:1]:
