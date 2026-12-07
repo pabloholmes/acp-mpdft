@@ -42,6 +42,10 @@ on:
         description: "Nº da rodada (preenchido automaticamente; deixe 1)"
         default: "1"
         required: false
+      progresso:
+        description: "Uso interno (processos já coletados na rodada anterior); deixe vazio"
+        default: ""
+        required: false
 
 # Nunca duas coletas ao mesmo tempo: a segunda espera a primeira terminar
 # (assim o cache de uma não sobrescreve o da outra).
@@ -199,6 +203,12 @@ jobs:
           if grep -q '"situacao": "fonte recusando"' dados/conferencia_pje.json 2>/dev/null; then
             echo "### ⛔ O PJe está recusando as consultas. Não vou repetir agora; tente mais tarde." >> "$GITHUB_STEP_SUMMARY"; exit 0
           fi
+          # Sem avanço desde a rodada anterior (ex.: só restam falhas persistentes do tribunal): para.
+          OK=$(python -c "import json;print(json.load(open('dados/conferencia_pje.json'))['consultados_ok'])" 2>/dev/null || echo "")
+          FALHAS=$(python -c "import json;print(json.load(open('dados/conferencia_pje.json'))['falhas'])" 2>/dev/null || echo "?")
+          if [ -n "$OK" ] && [ "$OK" = "${{ inputs.progresso }}" ]; then
+            echo "### ✅ Nada novo desde a rodada anterior. Restam $FALHAS falha(s) persistente(s) do tribunal (ver pje_falhas.csv). Coleta encerrada." >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
           if [ "$RODADA" -ge 8 ]; then
             echo "### ⚠️ Chegou a 8 rodadas sem completar. Confira o resumo antes de rodar de novo." >> "$GITHUB_STEP_SUMMARY"; exit 0
           fi
@@ -207,5 +217,5 @@ jobs:
             -f anos="${{ inputs.anos }}" -f desde="${{ inputs.desde }}" -f ate="${{ inputs.ate }}" \
             -f noticias="${{ inputs.noticias }}" -f volumes="${{ inputs.volumes }}" \
             -f jurisprudencia="${{ inputs.jurisprudencia }}" -f teste=false \
-            -f automatico=true -f rodada="$PROX"
+            -f automatico=true -f rodada="$PROX" -f progresso="$OK"
           echo "### 🔁 Incompleta: disparei a rodada $PROX, que começa quando esta terminar." >> "$GITHUB_STEP_SUMMARY"
