@@ -165,7 +165,15 @@ def cmd_universo(args, cli: Cliente) -> None:
         falhas += f
     novas = universo.montar(fontes, a0, a1)
     # acumulado fica na pasta do cache, que o workflow guarda entre execuções
-    linhas = universo.acumular(novas, args.saida / "cache" / "universo_acumulado.csv")
+    acum = args.saida / "cache" / "universo_acumulado.csv"
+    # sementes/: listas de execuções anteriores (e, no futuro, a lista oficial da LAI)
+    for semente in sorted(Path("sementes").glob("*.csv")):
+        sem = pd.read_csv(semente, dtype=str).fillna("")
+        cols = [c for c in sem.columns if c.startswith("fonte_")]
+        universo.acumular([{"numero_processo": r["numero_processo"],
+                            **{c: r.get(c) == "True" for c in cols}} for r in sem.to_dict("records")], acum)
+        log.info("Semente %s: %d números", semente.name, len(sem))
+    linhas = universo.acumular(novas, acum)
     linhas = [r for r in linhas if args.desde[:4] <= r["numero_processo"][11:15] <= args.ate[:4]]
     _salvar(linhas, args.saida / "universo_numeros.csv")
     _salvar(falhas, args.saida / "universo_falhas.csv")
